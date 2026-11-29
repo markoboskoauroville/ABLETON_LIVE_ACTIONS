@@ -50,7 +50,7 @@ build's relaunch presses the app's OFF and not a module's. ✕ is `close`, PERMI
 Resolve: we need to create Ableton Live actions. Right now everything what's related to Ableton Live can be under the
 same roof."*
 
-`/Applications/Ableton Live Assistant (Mantra).app`, signed "Mantra Apps", built by `./build.sh`; the star opens it. A `LIVE` item in the menu bar reaches every module; the window has a section per module with ON / OFF.
+`/Applications/Ableton Live Assistant (Mantra).app`, signed "Mantra Apps", built by `./build.sh`; the star opens it. An `ALA` item in the menu bar (`LIVE` until v37) reaches every module; the window has a section per module with ON / OFF.
 
 | Module | From | What it does |
 |---|---|---|
@@ -340,3 +340,12 @@ Arrangement" (empty lane), which v24 does not count.
 
 Installed 28.11.2026 02:01 (AX quit of v36, ditto, codesign "Mantra Apps", `open -g`: "v37 started", "key tap installed",
 "[Updater] v37 is the newest"). Run 46095799181 green (keyroute_test 32 passed and its mutation failed as it must, keymode_test 28).
+
+## v38, 29.11.2026: the menu-bar item reads ALA
+
+Marko, 29.11.2026: "In my Live Assistant, it has its entry in the menu bar. It says just only LIVE. I want it written Live
+Assistant as abbreviation of three letters, whatever that is." The status item's title is now `ALA` (Ableton Live
+Assistant), one line in `app/Main.swift`, pinned in `tests/pins.sh`. Pipes, hover card, menu and actions unchanged.
+Searched MACRO_SKILLS, the other projects in ~/Developer, ~/.hammerspoon and the star's rows: nothing found the item by
+the title "LIVE" (the star finds the app by path and bundle id). The window's "ABLETON LIVE" line (Live running or not)
+is not the menu-bar item and stays.
