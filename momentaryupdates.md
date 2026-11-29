@@ -272,3 +272,9 @@ Marko, about Ableton Live Remote (Mantra) (word for word in ABLETON_LIVE_REMOTE/
 > In my Live Assistant, it has its entry in the menu bar. It says just only LIVE. I want it written Live Assistant as abbreviation of three letters, whatever that is.
 
 **Status:** saved first; v38 (the title reads ALA).
+
+**Correction (29.11.2026):**
+
+> I need to have LIVE, but the word Assistant is abbreviated. Maybe ASC, assistant or something like that.
+
+**Status:** saved first; v39 (the title reads LIVE AST).

@@ -20,8 +20,8 @@ need build.sh 'shared/*.swift'
 need shared.sha256 ''
 need .gitmodules 'MANTRA_MIDI_MODULES'
 need app/Main.swift '--studio-shot'
-# v38: the menu-bar item reads ALA (Marko, 29.11.2026)
-need app/Main.swift 'item.button?.title = "ALA"'
+# v39: the menu-bar item reads LIVE AST (Marko, 29.11.2026)
+need app/Main.swift 'item.button?.title = "LIVE AST"'
 need app/Shortcuts.swift 'ableton-assistant-shortcuts'
 need app/A1Shortcuts.swift 'ableton-assistant-shortcuts.json'
 need app/A1Shortcuts.swift 'com.mantra.launcher.box'

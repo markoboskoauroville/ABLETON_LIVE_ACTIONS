@@ -34,7 +34,7 @@ final class Umbrella: NSObject, ObservableObject, NSMenuDelegate {
         let shared = MidiShared.load()        // the MIDI modules' on / off is ONE state for both apps (MANTRA_MIDI_MODULES)
         for m in MODULES { on[m.id] = MidiShared.ids.contains(m.id) ? (shared[m.id] ?? true) : (saved[m.id] ?? m.defaultOn) }
         let menu = NSMenu(); menu.delegate = self; item.menu = menu
-        item.button?.title = "ALA"; item.button?.toolTip = "Ableton Live Assistant: click for everything"
+        item.button?.title = "LIVE AST"; item.button?.toolTip = "Ableton Live Assistant: click for everything"
         HoverCard.attach(to: item, autoPipe: true) { [weak self] in
             guard let self = self else { return HoverCard.Content(name: "Ableton Live Assistant (Mantra)", what: "", state: "") }
             return HoverCard.Content(name: "Ableton Live Assistant (Mantra)", what: "Macros, audio actions, Mackie and MIDI keys for Live", state: (self.on.values.contains(true) ? "ON" : "OFF"), stateColor: .systemGreen, lines: ["Modules on: " + (self.on.filter { $0.value }.keys.sorted().joined(separator: ", ")), "Modules off: " + (self.on.filter { !$0.value }.keys.sorted().joined(separator: ", "))])

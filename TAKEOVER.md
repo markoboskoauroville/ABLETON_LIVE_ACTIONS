@@ -50,7 +50,7 @@ build's relaunch presses the app's OFF and not a module's. ✕ is `close`, PERMI
 Resolve: we need to create Ableton Live actions. Right now everything what's related to Ableton Live can be under the
 same roof."*
 
-`/Applications/Ableton Live Assistant (Mantra).app`, signed "Mantra Apps", built by `./build.sh`; the star opens it. An `ALA` item in the menu bar (`LIVE` until v37) reaches every module; the window has a section per module with ON / OFF.
+`/Applications/Ableton Live Assistant (Mantra).app`, signed "Mantra Apps", built by `./build.sh`; the star opens it. A `LIVE AST` item in the menu bar (`LIVE` until v37, `ALA` in v38) reaches every module; the window has a section per module with ON / OFF.
 
 | Module | From | What it does |
 |---|---|---|
@@ -349,3 +349,9 @@ Assistant), one line in `app/Main.swift`, pinned in `tests/pins.sh`. Pipes, hove
 Searched MACRO_SKILLS, the other projects in ~/Developer, ~/.hammerspoon and the star's rows: nothing found the item by
 the title "LIVE" (the star finds the app by path and bundle id). The window's "ABLETON LIVE" line (Live running or not)
 is not the menu-bar item and stays.
+
+## v39, 29.11.2026: the menu-bar item reads LIVE AST
+
+`ALA` (v38) was a misreading in the brief. Marko: "I need to have LIVE, but the word Assistant is abbreviated. Maybe ASC,
+assistant or something like that." The title is now `LIVE AST` (LIVE stays, AST = Assistant). Pipes, hover card, menu and
+actions unchanged; pinned in `tests/pins.sh`.
