@@ -1,5 +1,5 @@
 diff --git a/abletonosc/application.py b/abletonosc/application.py
-index 6c058f6..3133c5a 100644
+index 6c058f6..7ef784d 100644
 --- a/abletonosc/application.py
 +++ b/abletonosc/application.py
 @@ -1,4 +1,5 @@
@@ -8,7 +8,7 @@ index 6c058f6..3133c5a 100644
  from typing import Tuple
  from .handler import AbletonOSCHandler
  
-@@ -18,3 +19,462 @@ class ApplicationHandler(AbletonOSCHandler):
+@@ -18,3 +19,717 @@ class ApplicationHandler(AbletonOSCHandler):
              return application.average_process_usage,
          self.osc_server.add_handler("/live/application/get/average_process_usage", get_average_process_usage)
          self.osc_server.send("/live/application/get/average_process_usage")
@@ -471,3 +471,258 @@ index 6c058f6..3133c5a 100644
 +            return pb_answer()
 +        self.osc_server.add_handler("/live/mantra/stop", pb_stop)
 +        self.osc_server.add_handler("/live/mantra/paused", lambda _: pb_answer())
++
++        #--------------------------------------------------------------------------------
++        # Analyze in djay Pro (Ableton Live Assistant v42, 13.12.2026): djay_fit.py in the Assistant
++        #   /live/mantra/dir <path> [part]   attribute names of an object reached from the song by a dotted path of
++        #       attributes and [index] (e.g. "master_track.mixer_device.song_tempo"); a probe, read only
++        def mantra_resolve(path):
++            obj = Live.Application.get_application().get_document()
++            for part in [p for p in str(path).split(".") if p]:
++                if part.endswith("]") and "[" in part:
++                    name, idx = part[:-1].split("[")
++                    if name: obj = getattr(obj, name)
++                    obj = list(obj)[int(idx)]
++                elif part.endswith("()"):
++                    obj = getattr(obj, part[:-2])()
++                else:
++                    obj = getattr(obj, part)
++            return obj
++        def mantra_dir(params) -> Tuple:
++            obj = mantra_resolve(params[0] if params else "")
++            part = str(params[1]) if len(params) > 1 else ""
++            return tuple([str(params[0] if params else "")] + [n for n in dir(obj) if not n.startswith("_") and part in n])
++        self.osc_server.add_handler("/live/mantra/dir", mantra_dir)
++        def mantra_doc(params) -> Tuple:
++            obj = mantra_resolve(params[0])
++            return (str(params[0]), str(getattr(obj, "__doc__", "")))
++        self.osc_server.add_handler("/live/mantra/doc", mantra_doc)
++
++        #   /live/mantra/djay/target <answer.json>   the audio clip to fit: Live's detail clip when it is audio, else the
++        #       selected track's highlighted or playing slot, else its first audio clip on the timeline, else in Session.
++        #   /live/mantra/djay/fit <plan.json>   the whole fit in ONE undo step: tempo, warp markers, start/end markers,
++        #       locators (renamed when one is already there), scale, clip name. Answers in plan["answer"] (a file: the
++        #       readback is too big for one datagram).
++        #   /live/mantra/djay/check <plan.json>   read back: tempo, clip, warp markers, cue points, scale, and
++        #       clip.beat_to_sample_time for plan["probe_beats"].
++        import json as _mjson
++
++        def djay_clip_info(song, kind, ti, ci, c):
++            return {"kind": kind, "track": ti, "index": ci, "file": str(c.file_path), "name": str(c.name),
++                    "start_time": float(c.start_time), "end_time": float(c.end_time),
++                    "start_marker": float(c.start_marker), "end_marker": float(c.end_marker),
++                    "loop_start": float(c.loop_start), "loop_end": float(c.loop_end), "looping": bool(c.looping),
++                    "warping": bool(c.warping), "warp_mode": int(c.warp_mode), "sample_rate": float(c.sample_rate),
++                    "sample_length": float(c.sample_length), "track_name": str(song.tracks[ti].name)}
++
++        def djay_song_info(song):
++            return {"tempo": float(song.tempo), "playing": bool(song.is_playing), "root_note": int(song.root_note),
++                    "scale_name": str(song.scale_name), "numerator": int(song.signature_numerator),
++                    "current_song_time": float(song.current_song_time), "start_time": float(song.start_time),
++                    "cues": [[float(q.time), str(q.name)] for q in song.cue_points], "tracks": len(song.tracks)}
++
++        def djay_locate(song, c):
++            tracks = list(song.tracks)
++            p = c.canonical_parent
++            if getattr(c, "is_arrangement_clip", False):
++                t = p if p in tracks else None
++                if t is None:
++                    for tt in tracks:
++                        if any(x == c for x in tt.arrangement_clips): t = tt; break
++                if t is None: return None
++                return ("arrangement", tracks.index(t), list(t.arrangement_clips).index(c))
++            slot = p
++            t = slot.canonical_parent
++            if t not in tracks: return None
++            return ("session", tracks.index(t), list(t.clip_slots).index(slot))
++
++        def djay_find(song):
++            v = song.view
++            c = v.detail_clip
++            if c is not None and c.is_audio_clip:
++                loc = djay_locate(song, c)
++                if loc: return loc + (c, "Live's selected clip")
++            t = v.selected_track
++            tracks = list(song.tracks)
++            if t not in tracks: return None
++            ti = tracks.index(t)
++            hs = v.highlighted_clip_slot
++            if hs is not None and hs.has_clip and hs.clip.is_audio_clip and hs.canonical_parent == t:
++                return ("session", ti, list(t.clip_slots).index(hs), hs.clip, "the selected slot")
++            try: ps = int(t.playing_slot_index)
++            except Exception: ps = -1
++            if ps >= 0 and t.clip_slots[ps].has_clip and t.clip_slots[ps].clip.is_audio_clip:
++                return ("session", ti, ps, t.clip_slots[ps].clip, "the playing slot")
++            arr = [(i, x) for i, x in enumerate(t.arrangement_clips) if x.is_audio_clip]
++            if arr:
++                i, x = sorted(arr, key=lambda p: p[1].start_time)[0]
++                return ("arrangement", ti, i, x, "the selected track's first audio clip on the timeline")
++            for i, s in enumerate(t.clip_slots):
++                if s.has_clip and s.clip.is_audio_clip: return ("session", ti, i, s.clip, "the selected track's first audio clip in Session")
++            return None
++
++        def djay_get(song, kind, ti, ci):
++            t = song.tracks[ti]
++            return t.arrangement_clips[ci] if kind == "arrangement" else t.clip_slots[ci].clip
++
++        def djay_write(path, d):
++            with open(path, "w") as f: f.write(_mjson.dumps(d))
++            return ("ok", path)
++
++        def djay_target(params) -> Tuple:
++            song = Live.Application.get_application().get_document()
++            found = djay_find(song)
++            out = {"song": djay_song_info(song)}
++            if found:
++                kind, ti, ci, c, why = found
++                out["clip"] = djay_clip_info(song, kind, ti, ci, c); out["why"] = why
++            return djay_write(str(params[0]), out)
++        self.osc_server.add_handler("/live/mantra/djay/target", djay_target)
++
++        def djay_fit(params) -> Tuple:
++            plan = _mjson.load(open(str(params[0])))
++            song = Live.Application.get_application().get_document()
++            c = djay_get(song, plan["kind"], int(plan["track"]), int(plan["index"]))
++            if str(c.file_path) != plan["file"]:
++                return djay_write(plan["answer"], {"error": "the clip changed: " + str(c.file_path)})
++            done, failed = [], []
++            song.begin_undo_step()
++            def work():
++                try:
++                    if plan.get("tempo"):
++                        song.tempo = float(plan["tempo"]); done.append("tempo")
++                    w = plan.get("warp")
++                    if w:
++                        c.warping = True
++                        if w.get("mode") is not None:
++                            try: c.warp_mode = int(w["mode"])
++                            except Exception as e: failed.append("warp mode: %s" % e)
++                        pairs = [(float(b), float(s)) for b, s in w["markers"]]
++                        keep = set(round(bt, 6) for bt, _ in pairs)
++                        # the old markers go first (Live refuses a new one that would play too fast against an old one),
++                        # then the new ones, then a second pass for any refused, then what is left of the old
++                        for m in list(c.warp_markers):
++                            try: c.remove_warp_marker(float(m.beat_time))
++                            except Exception: pass
++                        def add_all(ps):
++                            bad = []
++                            for bt, st in ps:
++                                if any(abs(float(m.beat_time) - bt) < 1e-6 for m in c.warp_markers):
++                                    try: c.remove_warp_marker(bt)
++                                    except Exception: pass
++                                try: c.add_warp_marker(Live.Clip.WarpMarker(st, bt))
++                                except Exception: bad.append((bt, st))
++                            return bad
++                        bad = add_all(pairs)
++                        if bad:
++                            for m in list(c.warp_markers):
++                                if round(float(m.beat_time), 6) not in keep:
++                                    try: c.remove_warp_marker(float(m.beat_time))
++                                    except Exception: pass
++                            bad = add_all(bad)
++                        for m in list(c.warp_markers):
++                            if round(float(m.beat_time), 6) not in keep:
++                                try: c.remove_warp_marker(float(m.beat_time))
++                                except Exception: pass
++                        if bad: failed.append("%d warp markers refused (first at beat %.3f)" % (len(bad), bad[0][0]))
++                        done.append("warp markers")
++                        for name in w.get("order", ["end_marker", "start_marker", "loop_end", "loop_start"]):
++                            if w.get(name) is None: continue
++                            try: setattr(c, name, float(w[name]))
++                            except Exception as e: failed.append("%s: %s" % (name, e))
++                    if plan.get("root_note") is not None:
++                        try: song.root_note = int(plan["root_note"]); done.append("root note")
++                        except Exception as e: failed.append("root note: %s" % e)
++                    if plan.get("scale_name"):
++                        try: song.scale_name = str(plan["scale_name"]); done.append("scale")
++                        except Exception as e: failed.append("scale: %s" % e)
++                    if plan.get("clip_name"):
++                        c.name = str(plan["clip_name"]); done.append("clip name")
++                except Exception as e:
++                    failed.append("stopped: %s" % e)
++
++            def finish():
++                work()                       # tempo, warp, scale, name: in the same undo step as the locators
++                song.end_undo_step()
++                out = {"done": done, "failed": failed, "song": djay_song_info(song),
++                       "clip": djay_clip_info(song, plan["kind"], int(plan["track"]), int(plan["index"]), c),
++                       "warp_markers": len(list(c.warp_markers))}
++                djay_write(plan["answer"], out)
++
++            # locators: Live sets a cue at the playhead, and the playhead moves on Live's next tick, so one cue per
++            # two ticks (about 0.2 s each); the undo step stays open until the last one
++            cues = [(float(t), str(n)) for t, n in (plan.get("cues") or [])]
++            if not cues:
++                finish(); return ("ok", plan["answer"])
++            if song.is_playing:
++                failed.append("locators: Live is playing"); finish(); return ("ok", plan["answer"])
++            st = {"i": 0, "made": 0, "keep_t": float(song.current_song_time), "keep_s": float(song.start_time)}
++            def at(t):
++                return [x for x in song.cue_points if abs(float(x.time) - t) < 1e-3]
++            def step():
++                try:
++                    if st["i"] >= len(cues):
++                        song.current_song_time = st["keep_t"]
++                        try: song.start_time = st["keep_s"]
++                        except Exception: pass
++                        done.append("locators (%d new)" % st["made"])
++                        finish(); return
++                    t, n = cues[st["i"]]
++                    q = at(t)
++                    if q:
++                        q[0].name = n; st["i"] += 1
++                        manager.schedule_message(0, step); return
++                    song.current_song_time = t
++                    manager.schedule_message(1, make)
++                except Exception as e:
++                    failed.append("locators: %s" % e); finish()
++            def make():
++                try:
++                    t, n = cues[st["i"]]
++                    if abs(float(song.current_song_time) - t) > 1e-3:
++                        st.setdefault("waits", 0); st["waits"] += 1
++                        if st["waits"] < 20:
++                            manager.schedule_message(1, make); return
++                    st["waits"] = 0
++                    song.set_or_delete_cue()
++                    q = at(t)
++                    if q: q[0].name = n; st["made"] += 1
++                    else: failed.append("locator at %.3f (the playhead was at %.3f)" % (t, float(song.current_song_time)))
++                    st["i"] += 1
++                    manager.schedule_message(1, step)
++                except Exception as e:
++                    failed.append("locators: %s" % e); finish()
++            step()
++            return ("ok", plan["answer"])
++        self.osc_server.add_handler("/live/mantra/djay/fit", djay_fit)
++
++        def djay_check(params) -> Tuple:
++            plan = _mjson.load(open(str(params[0])))
++            song = Live.Application.get_application().get_document()
++            c = djay_get(song, plan["kind"], int(plan["track"]), int(plan["index"]))
++            sr = float(c.sample_rate) or 1.0
++            out = {"song": djay_song_info(song), "clip": djay_clip_info(song, plan["kind"], int(plan["track"]), int(plan["index"]), c),
++                   "warp_markers": [[float(m.beat_time), float(m.sample_time)] for m in c.warp_markers]}
++            probes = []
++            for b in plan.get("probe_beats") or []:
++                try: probes.append([float(b), float(c.beat_to_sample_time(float(b))) / sr])
++                except Exception as e: probes.append([float(b), None])
++            out["probes"] = probes
++            return djay_write(plan["answer"], out)
++        self.osc_server.add_handler("/live/mantra/djay/check", djay_check)
++
++        #   /live/mantra/djay/place <plan.json>   {file, track, position}: the song on that track's timeline (fluid tempo set)
++        def djay_place(params) -> Tuple:
++            plan = _mjson.load(open(str(params[0])))
++            song = Live.Application.get_application().get_document()
++            t = song.tracks[int(plan.get("track", 0))]
++            try:
++                t.create_audio_clip(str(plan["file"]), float(plan.get("position", 0.0)))
++            except Exception as e:
++                return djay_write(plan["answer"], {"error": str(e)})
++            ti = list(song.tracks).index(t)
++            for i, x in enumerate(t.arrangement_clips):
++                if x.is_audio_clip and str(x.file_path) == str(plan["file"]):
++                    return djay_write(plan["answer"], {"clip": djay_clip_info(song, "arrangement", ti, i, x)})
++            return djay_write(plan["answer"], {"error": "placed, but not found"})
++        self.osc_server.add_handler("/live/mantra/djay/place", djay_place)
