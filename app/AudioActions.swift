@@ -16,6 +16,6 @@ let AUDIO_ACTIONS = [
     // v42 (Marko, 13.12.2026: "Please transfer all my songs to Ableton Live, different project for each song" ... "Only
     // this folder" ... "In the same folder, tidaldl, Ableton Live goes in that folder")
     Macro(name: "Songs Folder to Live Projects", script: "djay_projects.py",
-          about: "every song of ~/Downloads/tidaldl (only read) becomes a Live project in ~/Downloads/tidaldl/Ableton Live Project/<song>: the song warped on its own beats, the master tempo as a tempo map, a locator at every djay section, the key as Live's scale. Songs already done are skipped; the log is _TRANSFER_LOG.md there. CHECK lists the songs only",
+          about: "every song of ~/Downloads/tidaldl (only read) becomes a Live project in ~/Downloads/tidaldl/Ableton Live Project/<song>: the song warped on its own beats, the master tempo as a tempo map, a locator at every djay section, the key as Live's scale. Each song's analysis is READ from its sidecar <song>.analysis.json (djayan writes it; only djayan drives djay); a song without one waits, a set is written again when its sidecar is newer. The log is _TRANSFER_LOG.md there. CHECK lists the songs only",
           buttons: [("MAKE PROJECTS", []), ("CHECK", ["--dry"])]),
 ]

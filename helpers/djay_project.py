@@ -9,7 +9,9 @@ Ableton Live goes in that folder."
     <song folder root>/Ableton Live Project/<Song>/<Song>.analysis.json    djayan's analysis (the sidecar format)
 
 The song is REFERENCED where it lies (no copy: djay watches that folder and would list a copy as a second song); the
-song files are never written. djayan runs with --no-sidecar so nothing is written next to the song either. Opening a set
+song files are never written. The analysis is READ from the song's sidecar <song>.analysis.json, written by djayan, which
+alone drives djay (the bench worker owns djay and its inbox, 13.12.2026); a song without a sidecar waits. A set is written
+again when its song's sidecar is newer than the set. Opening a set
 makes Live itself write "<song>.asd" next to the song unless Live's Preferences > Library > "Create Analysis Files" is off.
 
     python3 djay_projects.py [--folder DIR] [--out DIR] [--limit N] [--only a,b] [--force]   (the batch, with its log)
@@ -47,15 +49,32 @@ def wait_djay_free(most=1800):
         time.sleep(5)
 
 
-def analyse(song, store, djay_sections=True, send=False, timeout=3600, again=False):
-    """the analysis: the song's own sidecar when it has one, else the stored one, else djayan (nothing written by the song)"""
-    for p in (song + ".analysis.json", store):
-        if os.path.exists(p) and not (again and p == store):
-            doc = json.load(open(p))
-            if doc.get("djay_sections") or not djay_sections or p == store:
-                return doc, p
+def sidecar_of(song):
+    """the song's sidecar written by djayan (the bench, which owns djay): next to the song, or its fallback by content"""
+    p = song + ".analysis.json"
+    if os.path.exists(p):
+        return p
+    import hashlib
+    try:
+        h = hashlib.sha256(open(song, "rb").read(1 << 20)).hexdigest()
+    except OSError:
+        return None
+    q = os.path.expanduser("~/Library/Application Support/Mantra/analysis/%s.json" % h)
+    return q if os.path.exists(q) else None
+
+
+def analyse(song, store, djay_sections=True, send=False, timeout=3600, again=False, run_djayan=False):
+    """the analysis: the song's sidecar (written by djayan, which alone drives djay), else the one stored in the project.
+    djayan itself runs only when run_djayan is asked (the app's own button for one song); a batch only reads."""
+    sc = sidecar_of(song)
+    if sc:
+        return json.load(open(sc)), sc
+    if os.path.exists(store) and not again:
+        return json.load(open(store)), store
+    if not run_djayan:
+        raise LookupError("no sidecar yet (djayan analyze writes <song>.analysis.json)")
     wait_djay_free()
-    cmd = [DJAYAN, "analyze", song, "--json", "--no-sidecar", "--force"]     # --force: djayan's cache has no djay sections + (["--djay-sections", "--send"] if djay_sections else (["--send"] if send else []))
+    cmd = [DJAYAN, "analyze", song, "--json", "--no-sidecar", "--force"] + (["--djay-sections", "--send"] if djay_sections else (["--send"] if send else []))
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0 or not p.stdout.strip():
         raise RuntimeError("djayan: " + ((p.stderr or "").strip().splitlines() or ["failed"])[-1])
@@ -64,7 +83,7 @@ def analyse(song, store, djay_sections=True, send=False, timeout=3600, again=Fal
     return doc, store
 
 
-def make(song, home=HOME, send=False, log=print, force=False, djay_sections=True, again=False):
+def make(song, home=HOME, send=False, log=print, force=False, djay_sections=True, again=False, run_djayan=False):
     """the project of one song; returns what it holds (for the log)"""
     song = os.path.abspath(song)
     title = song_title(song)
@@ -75,11 +94,15 @@ def make(song, home=HOME, send=False, log=print, force=False, djay_sections=True
         mark = os.path.join(folder, ".source")
     als = os.path.join(folder, title + ".als")
     if os.path.exists(als) and not force:
-        return {"song": song, "set": als, "skipped": "already there"}
+        sc = sidecar_of(song)
+        if not (sc and os.path.getmtime(sc) > os.path.getmtime(als)):
+            return {"song": song, "set": als, "skipped": "already there"}
+        # a newer sidecar (djay's sections arrived): the set is written again
     os.makedirs(folder, exist_ok=True)
     open(mark, "w").write(song + "\n")
     t0 = time.time()
-    doc, sc = analyse(song, os.path.join(folder, title + ".analysis.json"), djay_sections=djay_sections, send=send, again=again)
+    doc, sc = analyse(song, os.path.join(folder, title + ".analysis.json"), djay_sections=djay_sections, send=send, again=again,
+                      run_djayan=run_djayan)
     a = djay_grid.choose(song, dp.norm(doc))
     plan = dp.make(a, {"kind": "arrangement", "start_time": 0.0, "name": title, "file": song, "warping": False},
                    mode="fluid")

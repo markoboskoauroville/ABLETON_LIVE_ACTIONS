@@ -263,7 +263,7 @@ def fluid():
         say("DONE (CHECK): the project would be %s; nothing written" % os.path.join(home, pj.song_title(f)))
         return
     say("project: %s → %s (the set references the song; djayan's analysis is kept in the project)" % (os.path.basename(f), home))
-    r = pj.make(f, home=home, send=not NO_SEND, force=True)
+    r = pj.make(f, home=home, send=not NO_SEND, force=True, run_djayan=True)
     a, plan = r.pop("analysis"), r.pop("plan")
     for line in summary_lines(a, plan):
         say(line)

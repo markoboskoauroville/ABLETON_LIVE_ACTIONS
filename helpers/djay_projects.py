@@ -5,8 +5,8 @@
     python3 djay_projects.py [--folder ~/Downloads/tidaldl] [--out "~/Downloads/tidaldl/Ableton Live Project"] [--limit N]
                              [--only "name part,name part"] [--force] [--reanalyse] [--dry]
 
-The songs are only read (referenced by the sets, never copied: djay watches the folder). Each song: djayan's analysis
-(djay Pro's BPM, key and own sections, the fluid beat grid) stored in its project, the set written by djay_als.py (no Live
+The songs are only read (referenced by the sets, never copied: djay watches the folder). Each song: its sidecar
+<song>.analysis.json (written by djayan, which alone drives djay; never run from here) read, the set written by djay_als.py (no Live
 needed); the projects live in "<folder>/Ableton Live Project", the one thing written inside the folder. The log is
 <out>/_TRANSFER_LOG.md (a row per song) and <out>/_transfer.json (everything, per song). The last line is the verdict.
 """
@@ -77,11 +77,15 @@ def main():
             "| Date | Song | BPM (source) | Key | Beats | Tempo points (range) | Sections (source) | Map error max/mean ms | Seconds | Note |\n"
             "|---|---|---|---|---|---|---|---|---|---|\n" % folder)
     print("songs: %d in %s (%d more are the same song in another playlist)" % (len(songs), folder, len(same)), flush=True)
-    made = failed = skipped = 0
+    made = failed = skipped = waiting = 0
     for n, s in enumerate(songs, 1):
         print("[%d/%d] %s" % (n, len(songs), os.path.relpath(s, folder)), flush=True)
         try:
             r = pj.make(s, home=out, force=force or again, again=again)
+        except LookupError as e:
+            waiting += 1
+            print("  … %s" % e, flush=True)
+            continue
         except Exception as e:
             failed += 1
             msg = "%s: %s" % (type(e).__name__, e)
@@ -108,7 +112,7 @@ def main():
                 r["at"], r["title"].replace("|", "/"), r["bpm"], r["bpm_source"], r["key"], r["beats"], r["tempo_points"],
                 r["tempo_range"][0], r["tempo_range"][1], r["sections"], r["sections_source"], r["map_error_ms"]["max"],
                 r["map_error_ms"]["mean"], r["seconds"]))
-    print("DONE: %d projects made, %d already there, %d failed → %s" % (made, skipped, failed, out), flush=True)
+    print("DONE: %d projects made, %d already there, %d waiting for their sidecar, %d failed → %s" % (made, skipped, waiting, failed, out), flush=True)
 
 
 if __name__ == "__main__":
