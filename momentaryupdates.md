@@ -6,7 +6,7 @@ Every request from Marko, word for word, before any code. Each item has a Status
 
 > Since we now have a workflow for DJ Pro app 6, we need also to use this system to enhance projects in Ableton Live. If I put some random song inside, I can then open my Ableton assistant and just click "analyze in DJ Pro." Then it analyzes for the key changes, for the BPMs. My Ableton Live projects need to adjust so it fits any data which is useful for DJ Pro, which can be utilized, at least BPMs of the song. The project is basically like a hand in the glove for that song. We need to extract from DJ Pro.
 
-**Status:** saved; building v42 (button "Analyze in djay Pro", djayan CLI, tempo, warp, locators, scale).
+**Status (13.12.2026):** built in v42: AUDIO › Analyze in djay Pro (ANALYZE IN DJAY PRO in place, FLUID TEMPO SET, CHECK) and Songs Folder to Live Projects (~/Downloads/tidaldl → ~/Downloads/tidaldl/Ableton Live Project). Additions the same day (through the main session): the tempo map through time ("drive the beats ... beats per minute through time"), only djay's sections as locators, one project per song of tidaldl only, the projects inside tidaldl. Verified on Song 1 (TAKEOVER v42).
 
 ## 13.10.2026: everything Ableton under one roof
 

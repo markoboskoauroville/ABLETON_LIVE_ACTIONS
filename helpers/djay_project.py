@@ -21,6 +21,7 @@ import subprocess
 import time
 
 import djay_als
+import djay_grid
 import djay_plan as dp
 
 DJAYAN = os.path.expanduser("~/.local/bin/djayan")
@@ -46,15 +47,15 @@ def wait_djay_free(most=1800):
         time.sleep(5)
 
 
-def analyse(song, store, djay_sections=True, send=False, timeout=3600):
+def analyse(song, store, djay_sections=True, send=False, timeout=3600, again=False):
     """the analysis: the song's own sidecar when it has one, else the stored one, else djayan (nothing written by the song)"""
     for p in (song + ".analysis.json", store):
-        if os.path.exists(p):
+        if os.path.exists(p) and not (again and p == store):
             doc = json.load(open(p))
             if doc.get("djay_sections") or not djay_sections or p == store:
                 return doc, p
     wait_djay_free()
-    cmd = [DJAYAN, "analyze", song, "--json", "--no-sidecar"] + (["--djay-sections", "--send"] if djay_sections else (["--send"] if send else []))
+    cmd = [DJAYAN, "analyze", song, "--json", "--no-sidecar", "--force"]     # --force: djayan's cache has no djay sections + (["--djay-sections", "--send"] if djay_sections else (["--send"] if send else []))
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0 or not p.stdout.strip():
         raise RuntimeError("djayan: " + ((p.stderr or "").strip().splitlines() or ["failed"])[-1])
@@ -63,7 +64,7 @@ def analyse(song, store, djay_sections=True, send=False, timeout=3600):
     return doc, store
 
 
-def make(song, home=HOME, send=False, log=print, force=False, djay_sections=True):
+def make(song, home=HOME, send=False, log=print, force=False, djay_sections=True, again=False):
     """the project of one song; returns what it holds (for the log)"""
     song = os.path.abspath(song)
     title = song_title(song)
@@ -78,8 +79,8 @@ def make(song, home=HOME, send=False, log=print, force=False, djay_sections=True
     os.makedirs(folder, exist_ok=True)
     open(mark, "w").write(song + "\n")
     t0 = time.time()
-    doc, sc = analyse(song, os.path.join(folder, title + ".analysis.json"), djay_sections=djay_sections, send=send)
-    a = dp.norm(doc)
+    doc, sc = analyse(song, os.path.join(folder, title + ".analysis.json"), djay_sections=djay_sections, send=send, again=again)
+    a = djay_grid.choose(song, dp.norm(doc))
     plan = dp.make(a, {"kind": "arrangement", "start_time": 0.0, "name": title, "file": song, "warping": False},
                    mode="fluid")
     info = plan["info"]
@@ -95,5 +96,5 @@ def make(song, home=HOME, send=False, log=print, force=False, djay_sections=True
             "tempo_points": len(plan["tempo_map"]), "tempo_events": facts["tempo_events"],
             "tempo_range": [round(min(v), 2), round(max(v), 2)], "warp_markers": facts["warp_markers"],
             "map_error_ms": {"max": round(max(e) * 1000, 3), "mean": round(sum(e) / len(e) * 1000, 3)},
-            "fluid": a["fluid"], "grid_source": a["grid_source"], "seconds": round(time.time() - t0, 1), "plan": plan,
+            "fluid": a["fluid"], "grid_source": a["grid_source"], "grid": a.get("grid"), "seconds": round(time.time() - t0, 1), "plan": plan,
             "analysis": a}

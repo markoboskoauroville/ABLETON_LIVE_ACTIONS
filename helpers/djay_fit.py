@@ -13,6 +13,7 @@ for that song." and "drive the beats ... beats per minute through time so it fit
                                      song's tempo map (automation, one step per bar or per beat), opened in Live, the song
                                      placed and warped 1:1 on it, locators and scale: Live's BPM display follows the song
     python3 djay_fit.py --dry        CHECK: analysis and plan only, nothing changed in Live
+    python3 djay_fit.py --verify-set <project.als>   open a project of djay_projects.py in Live and read it back
     options: --file F (the song, instead of Live's clip; with --fluid only), --out DIR (where the fluid set goes),
              --json (the result as JSON on the last line), --no-send (do not ask djay Pro, only the sidecar/ours)
 The last line is the verdict: DONE ... or STOPPED: ...
@@ -191,7 +192,9 @@ def in_place():
     if t["song"]["playing"] and not DRY:
         stop("Live is playing: stop it first (the locators are set at the playhead)")
     doc, sc = analysis(c["file"])
-    a = dp.norm(doc)
+    import djay_grid
+    a = djay_grid.choose(c["file"], dp.norm(doc))
+    say("grid: %s (%s)" % (a["grid"]["chosen"], a["grid"].get("why", "")))
     plan = dp.make(a, c, mode="steady")
     for line in summary_lines(a, plan):
         say(line)
@@ -291,6 +294,41 @@ def fluid():
     tempo_probe(plan)
 
 
+def open_and_wait(als, want):
+    subprocess.run(["open", "-g", "-a", LIVE_APP, als])
+    say("Live: opening %s (if Live asks to save the set that was open, that answer is yours)" % os.path.basename(als))
+    end = time.time() + 240
+    while time.time() < end:
+        time.sleep(2)
+        try:
+            t = ask_file("/live/mantra/djay/target", wait=3.0)
+        except Exception:
+            t = None
+        cl = (t or {}).get("clip")
+        if cl and cl.get("name") == want:
+            return cl
+    stop("the set did not open in Live within 4 minutes")
+
+
+def verify_set():
+    """--verify-set <project .als>: open a project made by djay_projects.py in Live and read it back"""
+    import djay_project as pj, djay_grid
+    als = os.path.abspath(opt("--verify-set"))
+    folder = os.path.dirname(als)
+    song = open(os.path.join(folder, ".source")).read().strip()
+    title = os.path.splitext(os.path.basename(als))[0]
+    doc, sc = pj.analyse(song, os.path.join(folder, title + ".analysis.json"))
+    a = djay_grid.choose(song, dp.norm(doc))
+    plan = dp.make(a, {"kind": "arrangement", "start_time": 0.0, "name": title, "file": song, "warping": False}, mode="fluid")
+    for line in summary_lines(a, plan):
+        say(line)
+    say("grid: %s (%s)" % (a["grid"]["chosen"], a["grid"].get("why", "")))
+    c = open_and_wait(als, plan["clip_name"])
+    say("Live: the set is open")
+    live_verify(a, plan, c)
+    tempo_probe(plan)
+
+
 def live_verify(a, plan, c):
     """read the opened set back: warp markers through Live's own beat_to_sample_time, locators, scale, tempo"""
     if os.path.realpath(c.get("file") or "/nonexistent") != os.path.realpath(plan["file"]):
@@ -344,7 +382,7 @@ def tempo_probe(plan):
 
 if __name__ == "__main__":
     try:
-        fluid() if FLUID else in_place()
+        verify_set() if opt("--verify-set") else fluid() if FLUID else in_place()
     except SystemExit:
         raise
     except Exception as e:

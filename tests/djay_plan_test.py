@@ -27,12 +27,18 @@ check(P % 4 == 0 and dp.sec_to_clip_beat(a, c, 0.0) >= 0, "the first downbeat on
 check(plan["info"]["on_bar"] and plan["info"]["first_downbeat_at"] % 4 == 0, "the downbeat lands on a bar of the timeline")
 errs = dp.map_errors(a, plan)
 check(max(abs(e) for e in errs) <= 0.0105, "tempo map: every beat within 10 ms (max %.2f ms)" % (max(abs(e) for e in errs) * 1000))
-mk = dict((round(b, 6), s) for b, s in plan["warp"]["markers"])
-for i in range(i0, len(beats), 4):
-    if round(c[i], 6) not in mk:
-        check(False, "a bar without a warp marker: beat %d" % i); break
-else:
-    check(True, "every bar has a warp marker")
+mk = sorted(plan["warp"]["markers"])
+def file_time(cb):
+    for (b0, s0), (b1, s1) in zip(mk, mk[1:]):
+        if b0 <= cb <= b1:
+            return s0 + (s1 - s0) * (cb - b0) / (b1 - b0)
+werr = max(abs(file_time(c[i]) - beats[i]) for i in range(i0, len(beats)))
+check(werr <= 0.0105, "warp markers: every song beat within 10 ms of Live's beat (max %.2f ms, %d markers)" % (werr * 1000, len(mk)))
+# a straight grid needs two markers and one tempo
+st = dict(a, beats=[1.0 + i * 0.5 for i in range(200)], downbeats=[1.0 + i * 2.0 for i in range(50)])
+ps = dp.make(st, {"kind": "arrangement", "start_time": 0.0, "name": "S", "file": "x"}, mode="fluid")
+check(len(ps["warp"]["markers"]) == 2 and len(ps["tempo_map"]) == 1 and abs(ps["tempo_map"][0][1] - 120) < 1e-6,
+      "a straight grid: 2 warp markers, one tempo (120)")
 names = [n for _, n in plan["cues"]]
 check(names[:2] == ["Intro", "Drop"] and names[-1] == "End", "locators: djay's sections and the end, never ours (%s)" % names)
 check(plan["root_note"] == 5 and plan["scale_name"] == "Minor", "scale: F minor")

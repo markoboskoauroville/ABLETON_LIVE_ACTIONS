@@ -79,7 +79,15 @@ def steps(a, tol=TOL):
                 pts.update(range(i, j + 1)); break
         i = j
     pts.add(len(B) - 1)
-    return sorted(pts)
+    pts = sorted(pts)
+    # a point on the straight line between its neighbours (within 1 ms) says nothing: a straight grid keeps its ends only
+    out = [pts[0]]
+    for k in range(1, len(pts) - 1):
+        a_, b_, n_ = out[-1], pts[k], pts[k + 1]
+        if abs(B[a_] + (B[n_] - B[a_]) * (b_ - a_) / (n_ - a_) - B[b_]) > 0.001:
+            out.append(b_)
+    out.append(pts[-1])
+    return out
 
 
 def sec_to_clip_beat(a, c, t):

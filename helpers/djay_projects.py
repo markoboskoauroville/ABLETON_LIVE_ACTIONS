@@ -3,7 +3,7 @@
 "Please transfer all my songs to Ableton Live, different project for each song" ... "Only this folder": ~/Downloads/tidaldl).
 
     python3 djay_projects.py [--folder ~/Downloads/tidaldl] [--out "~/Downloads/tidaldl/Ableton Live Project"] [--limit N]
-                             [--only "name part,name part"] [--force]
+                             [--only "name part,name part"] [--force] [--reanalyse] [--dry]
 
 The songs are only read (referenced by the sets, never copied: djay watches the folder). Each song: djayan's analysis
 (djay Pro's BPM, key and own sections, the fluid beat grid) stored in its project, the set written by djay_als.py (no Live
@@ -35,7 +35,8 @@ def main():
     out = os.path.expanduser(opt("--out", pj.HOME))
     limit = int(opt("--limit", "0") or 0)
     only = [s.strip().lower() for s in (opt("--only") or "").split(",") if s.strip()]
-    force = "--force" in ARGS
+    force = "--force" in ARGS                      # write the set again (the stored analysis is used)
+    again = "--reanalyse" in ARGS                  # ask djayan (and djay) again, then write the set
     songs = []
     for d, ds, fs in os.walk(folder):
         ds[:] = [x for x in ds if x != "Ableton Live Project" and not x.startswith(".")]   # never our own projects
@@ -80,7 +81,7 @@ def main():
     for n, s in enumerate(songs, 1):
         print("[%d/%d] %s" % (n, len(songs), os.path.relpath(s, folder)), flush=True)
         try:
-            r = pj.make(s, home=out, force=force)
+            r = pj.make(s, home=out, force=force or again, again=again)
         except Exception as e:
             failed += 1
             msg = "%s: %s" % (type(e).__name__, e)

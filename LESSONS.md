@@ -135,3 +135,13 @@ AbletonOSC moved to UDP 11010 (listen) / 11011 (reply) on 23.11.2026; Suno Bridg
 ## v41, 13.12.2026: two apps, one knob
 - **A shared module and a shared settings file mean one stray row moves the Mac's volume from two apps.** The E16 CC 1 row of kind "volume" lived in midi-to-keystroke.json, read by both Ableton Live Assistant and MIDI Tools, next to AAM that owns the same fader: jumps and mutes (the volume code also pressed the MUTE key when it saw a muted device). One owner per physical control: AAM for the Mac's volume; nothing else may even read it.
 - **Removing a feature removes its rows in the user's files too**: the loader drops what it cannot mean and rewrites the file at once, so an older build cannot bring the row back from a stale copy.
+
+## v42, 13.12.2026: Analyze in djay Pro
+- **Live's API cannot write arrangement automation** (Track has no create_automation_envelope; only clips have envelopes). A tempo map is written into the set's XML (.als = gzipped XML) and the set is opened; the API then reads it back (song.tempo at a moved playhead follows the automation).
+- **set_or_delete_cue works at the playhead of Live's next tick**, not at the current_song_time just set: one cue per tick (schedule_message), the undo step held open until the last. It also snaps to the arrangement grid (369.104 → 368); a set written as XML puts locators anywhere. It DELETES a cue already there: look first.
+- **add_warp_marker refuses a marker that plays too fast against an existing one** (Live's own markers at 0 s / beat 0): remove the old ones first, then add.
+- **A non-looping arrangement clip's region end is loop_end** (end_time has no setter); start_marker may lie before the sample's first beat (silence).
+- **One undo step across ticks works when begin_undo_step stays open**: the first try did the work in the first call and the cues later: two steps.
+- **A readback can pass while the sample is OFFLINE**: Live keeps the warp markers and answers beat_to_sample_time. Check clip.file_path (empty when offline) and look at the set once. RelativePathType 3 is relative to a Live Project; a file outside it needs 1 (relative to the set's folder).
+- **Live writes "<song>.asd" next to a song it opens** (Preferences > Library > Create Analysis Files): copy into a throwaway folder for tests, never reference a file in a folder you must not write.
+- **A save dialog of a throwaway Untitled set** (Live quits clean only when nothing was changed): undo back to clean before opening another set; if the dialog came anyway, its "Don't Save" button answers AXPress (no mouse, no keys, Live not brought forward).
