@@ -2,6 +2,12 @@
 
 Every request from Marko, word for word, before any code. Each item has a Status line.
 
+## 13.12.2026: Analyze in djay Pro, the project fits the song
+
+> Since we now have a workflow for DJ Pro app 6, we need also to use this system to enhance projects in Ableton Live. If I put some random song inside, I can then open my Ableton assistant and just click "analyze in DJ Pro." Then it analyzes for the key changes, for the BPMs. My Ableton Live projects need to adjust so it fits any data which is useful for DJ Pro, which can be utilized, at least BPMs of the song. The project is basically like a hand in the glove for that song. We need to extract from DJ Pro.
+
+**Status:** saved; building v42 (button "Analyze in djay Pro", djayan CLI, tempo, warp, locators, scale).
+
 ## 13.10.2026: everything Ableton under one roof
 
 > now you can make a replacement for Luastar with Swiftstar, and then under that umbrella you do what's left to do. Same principle as Davinci Resolve: we need to create Ableton Live actions. Right now everything what's related to Ableton Live can be under the same roof
