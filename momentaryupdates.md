@@ -278,3 +278,9 @@ Marko, about Ableton Live Remote (Mantra) (word for word in ABLETON_LIVE_REMOTE/
 > I need to have LIVE, but the word Assistant is abbreviated. Maybe ASC, assistant or something like that.
 
 **Status:** saved first; v39 (the title reads LIVE AST).
+
+## 13.12.2026: no volume of the Mac, ever (via the master session)
+
+> Please remove this that my Ableton Live Assistant can't control my volume on my computer. No, remove this part of the code completely.
+
+**Status:** v41. Removed completely (no switch): MIDI TO KEY STROKE's VOLUME row kind (KSVolume, setVolume, the 33 ms smoothing, the KEY/VOLUME pills, the ring that followed the Mac's volume), MIDI TO MK CONTROL's THE MAC commands (VOLUME UP, VOLUME DOWN, MUTE THE MAC, SYSTEM VOLUME; MKMac, setVolume, the ring follower) and Interp.swift. Old rows and keys leave ~/.config/midi-to-keystroke.json and midi-to-mk.json at the first start. The OXI E16 master fader reaches the Mac's volume only through AAM.

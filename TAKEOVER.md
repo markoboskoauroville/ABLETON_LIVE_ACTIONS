@@ -1,5 +1,7 @@
 # TAKEOVER
 
+**v41, 13.12.2026: THE APP NEVER TOUCHES THE MAC'S VOLUME OR MUTE (Marko: "Please remove this that my Ableton Live Assistant can't control my volume on my computer. No, remove this part of the code completely.").** Not CoreAudio (VirtualMainVolume, mute), not media keys (SOUND_UP/DOWN/MUTE), not osascript. The only thing that moves the Mac's volume is AAM (the OXI E16 master fader, API 127.0.0.1:8855). Gone: KSVolume and the VOLUME kind in MIDI TO KEY STROKE, MKMac and the THE MAC commands in MIDI TO MK CONTROL, Interp.swift (shared repo MANTRA_MIDI_MODULES commit 35e800e). A volume row in an old settings file is dropped on load and the file is rewritten (backups of 13.12.2026 in ~/Backups). Module "audio" is only the track-sync action list (audio_sync.py), no volume: kept. Ableton Live's own track volume through AbletonOSC is not the Mac's volume and stays. MIDI Tools (Mantra) shares the same modules and the same settings files: it must take shared commit 35e800e too.
+
 **THE RULE (Marko, 21.9.2026 and 22.11.2026): Space never moves the playhead or the insert point by itself: stopped = play from the insert point, always.**
 (Loop on or off, markers ticked or not, the insert point anywhere. "Play from the loop's start" is a separate command with its own row in CUSTOM SHORTCUTS and no key.)
 

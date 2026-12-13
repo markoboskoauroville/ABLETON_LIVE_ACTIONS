@@ -131,3 +131,7 @@ AbletonOSC moved to UDP 11010 (listen) / 11011 (reply) on 23.11.2026; Suno Bridg
   Macro Recorder types text with key code 0: use `{3 down}{3 up}` for a real key.
 - **"Dialog" by subrole misses Live's Settings** (a standard main window): name the known utility windows; probe each window kind of
   the real app (main, second window, plug-in, Settings, Export, rename) before writing the rule.
+
+## v41, 13.12.2026: two apps, one knob
+- **A shared module and a shared settings file mean one stray row moves the Mac's volume from two apps.** The E16 CC 1 row of kind "volume" lived in midi-to-keystroke.json, read by both Ableton Live Assistant and MIDI Tools, next to AAM that owns the same fader: jumps and mutes (the volume code also pressed the MUTE key when it saw a muted device). One owner per physical control: AAM for the Mac's volume; nothing else may even read it.
+- **Removing a feature removes its rows in the user's files too**: the loader drops what it cannot mean and rewrites the file at once, so an older build cannot bring the row back from a stale copy.

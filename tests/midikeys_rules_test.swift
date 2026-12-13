@@ -1,5 +1,5 @@
 // The Key Stroke table's mind, tested without the app: MIDI_TO_KEYSTROKE tests/test_rules.lua ported.
-//   swiftc -o /tmp/ks_test app/MidiKeysRules.swift tests/midikeys_rules_test.swift && /tmp/ks_test
+//   swiftc -o /tmp/ks_test shared/MidiKeysRules.swift tests/midikeys_rules_test.swift && /tmp/ks_test
 import Foundation
 
 var pass = 0, fail = 0
@@ -9,7 +9,6 @@ func eq<T: Equatable>(_ got: T?, _ want: T?, _ what: String) {
 func ok(_ c: Bool, _ what: String) { if c { pass += 1 } else { fail += 1; print("FAIL  \(what)") } }
 func row(_ d: [String: Any]) -> KSRow { KSRules.clean(d).0! }
 func keys(_ a: [KSRules.Act]) -> [String] { a.compactMap { if case .key(let k, _, _) = $0 { return k }; return nil } }
-func pct(_ a: [KSRules.Act]) -> Int? { for x in a { if case .volume(let p, _) = x { return p } }; return nil }
 
 @main struct T { static func main() {
     eq(KSRules.cc(13), 13, "a CC number"); eq(KSRules.cc("13"), 13, "a CC typed into the box")
@@ -28,17 +27,13 @@ func pct(_ a: [KSRules.Act]) -> Int? { for x in a { if case .volume(let p, _) = 
     let rows = [row(["id": 1, "cc": 13, "value": 127, "kind": "key", "key": "o", "mods": ["shift"]]),
                 row(["id": 2, "cc": 13, "value": 1, "kind": "key", "key": "i"]),
                 row(["id": 3, "cc": 21, "value": "any", "kind": "key", "key": "space"]),
-                row(["id": 4, "cc": 7, "value": 90, "kind": "volume"]),
-                row(["id": 5, "cc": 30, "value": 64, "kind": "key", "key": "a", "on": false])]
+                row(["id": 4, "cc": 30, "value": 64, "kind": "key", "key": "a", "on": false])]
     eq(keys(KSRules.fire(rows, 13, 127, "cc")), ["o"], "one row on CC 13 = 127")
     eq(keys(KSRules.fire(rows, 13, 1, "cc")), ["i"], "the same CC at another value")
     eq(KSRules.fire(rows, 13, 64, "cc").count, 0, "a value nothing asked for")
     eq(keys(KSRules.fire(rows, 21, 0, "cc")), ["space"], "any-value row at 0"); eq(keys(KSRules.fire(rows, 21, 127, "cc")), ["space"], "and at 127")
     eq(KSRules.fire(rows, 30, 64, "cc").count, 0, "a row ticked off"); eq(KSRules.fire(rows, 99, 64, "cc").count, 0, "a CC in no row")
-    eq(rows[3].value, nil, "a volume row takes every value"); eq(KSRules.valueText(rows[3]), "0-127", "and says so")
-    eq(pct(KSRules.fire(rows, 7, 0, "cc")), 0, "0 is silence"); eq(pct(KSRules.fire(rows, 7, 127, "cc")), 100, "127 is full")
-    eq(pct(KSRules.fire(rows, 7, 64, "cc")), 50, "the middle is half"); eq(KSRules.percent(90), 71, "90 of 127 is 71 %")
-    eq(KSRules.target(rows[3]), "System volume", "the special's name")
+    ok(KSRules.clean(["id": 9, "cc": 7, "kind": "volume"]).0 == nil, "a volume row is refused: no row ever sets the Mac's volume")
     let c = KSRules.clashes([row(["id": 1, "cc": 13, "value": 127, "kind": "key", "key": "o"]),
                              row(["id": 2, "cc": 13, "value": 127, "kind": "key", "key": "p"]),
                              row(["id": 3, "cc": 14, "value": 127, "kind": "key", "key": "q"])])
