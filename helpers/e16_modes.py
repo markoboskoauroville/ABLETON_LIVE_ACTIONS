@@ -53,6 +53,13 @@ PORT = 8976
 OWNER = os.path.expanduser("~/.config/mantra-e16-owner.json")
 LIGHT = os.path.expanduser("~/.config/mantra-e16-light.json")
 APP = "Ableton Live Assistant (Mantra)"
+TAG = "ALA"          # kits/e16-badge E16Tag: the holder's three letters at the right end of the screen's first row
+
+
+def tagged(title):
+    """the 16-character title with this app's tag in the right corner (Marko, 14.12.2026: "who is taking the E16")"""
+    t = title.upper()[:12]
+    return t + " " * (13 - len(t)) + TAG
 
 
 def owner_is_us():
@@ -256,6 +263,7 @@ class Engine:
         self.last_ring_t = 0.0
         self.aam_level = (1.0, False, 0.0)    # LED level from the shared light file, muted, read time
         self.screen = True
+        self.screen_sent = None                # the last LABELS message (title, labels), for GET /state
         self.running = True
         self.events = []            # last messages, for /state
 
@@ -477,7 +485,7 @@ class Engine:
             return
         knobs = self.mode.knobs()
         labels = [k["label"] for k in knobs]
-        title = self.mode.title()
+        title = tagged(self.mode.title())
         if not self.screen:
             if force or self.sent_labels != "clear":
                 self.send(CLEAR)
@@ -485,6 +493,7 @@ class Engine:
         elif force or (title, labels) != self.sent_labels:
             self.send(msg_labels(title, labels))
             self.sent_labels = (title, labels)
+            self.screen_sent = {"title": title, "labels": labels}
         rings = [k["ring"] for k in knobs]
         key = json.dumps(rings, sort_keys=True)
         if force or key != self.sent_rings:
@@ -531,7 +540,8 @@ class Engine:
 
     def state(self):
         knobs = self.mode.knobs() if self.mode_name != "OFF" else []
-        return {"mode": self.mode_name, "modes": list(MODES), "holds_e16": self.connected, "owner_is_us": owner_is_us(), "about": getattr(self.mode, "about", ""),
+        return {"mode": self.mode_name, "modes": list(MODES), "holds_e16": self.connected, "owner_is_us": owner_is_us(),
+                "screen_sent": self.screen_sent, "about": getattr(self.mode, "about", ""),
                 "bank": self.bank, "first_track": self.bank * 4 + 1, "tracks_in_set": self.ntracks,
                 "connected": self.connected, "device": self.device, "shift": self.shift,
                 "title": self.mode.title() if self.mode_name != "OFF" else "",
