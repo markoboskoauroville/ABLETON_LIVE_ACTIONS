@@ -1,5 +1,5 @@
 diff --git a/abletonosc/application.py b/abletonosc/application.py
-index 6c058f6..7ef784d 100644
+index 6c058f6..438e99e 100644
 --- a/abletonosc/application.py
 +++ b/abletonosc/application.py
 @@ -1,4 +1,5 @@
@@ -8,7 +8,7 @@ index 6c058f6..7ef784d 100644
  from typing import Tuple
  from .handler import AbletonOSCHandler
  
-@@ -18,3 +19,717 @@ class ApplicationHandler(AbletonOSCHandler):
+@@ -18,3 +19,799 @@ class ApplicationHandler(AbletonOSCHandler):
              return application.average_process_usage,
          self.osc_server.add_handler("/live/application/get/average_process_usage", get_average_process_usage)
          self.osc_server.send("/live/application/get/average_process_usage")
@@ -726,3 +726,85 @@ index 6c058f6..7ef784d 100644
 +                    return djay_write(plan["answer"], {"clip": djay_clip_info(song, "arrangement", ti, i, x)})
 +            return djay_write(plan["answer"], {"error": "placed, but not found"})
 +        self.osc_server.add_handler("/live/mantra/djay/place", djay_place)
++
++        #--------------------------------------------------------------------------------
++        # The OXI E16's MIXING mode (Ableton Live Assistant, 14.12.2026; Marko: "vertical 1 is the first channel ... the top
++        # one is the level, after that comes the pan"). The E16 engine (ABLETON_LIVE_ACTIONS helpers/e16_modes.py) turns the
++        # knobs into these; the dB math is done here with Live's own display strings, so the steps are real decibels.
++        #   /live/mantra/e16/mix <first> <count>      -> (first, tracks in the set, then per track: name, colour,
++        #                                                 volume value, volume text, pan value, pan text)
++        #   /live/mantra/e16/turn <track> vol <dB>    a volume move in dB (stops on 0 dB when it crosses it: the detent)
++        #   /live/mantra/e16/turn <track> pan <units> a pan move in Live's units (50L ... C ... 50R; stops on C when crossing)
++        #   /live/mantra/e16/turn <track> vol0|panC   back to 0 dB / to the centre
++        #   every turn answers (track, volume value, volume text, pan value, pan text)
++        #--------------------------------------------------------------------------------
++        import re as _e16re
++
++        def _e16_db(p, v):
++            s = p.str_for_value(v).replace("−", "-")
++            if "inf" in s:
++                return -200.0
++            m = _e16re.search(r"-?\d+(\.\d+)?", s)
++            return float(m.group(0)) if m else -200.0
++
++        def _e16_value_for_db(p, db):
++            lo, hi = float(p.min), float(p.max)
++            if db >= _e16_db(p, hi):
++                return hi
++            for _ in range(40):
++                mid = (lo + hi) / 2
++                if _e16_db(p, mid) < db:
++                    lo = mid
++                else:
++                    hi = mid
++            return hi
++
++        def _e16_state(i, t):
++            v, p = t.mixer_device.volume, t.mixer_device.panning
++            return (i, float(v.value), str(v), float(p.value), str(p))
++
++        def e16_mix(params) -> Tuple:
++            song = Live.Application.get_application().get_document()
++            first = int(params[0]) if params else 0
++            count = int(params[1]) if len(params) > 1 else 4
++            out = [first, len(song.tracks)]          # the first index first: liveosc.ask matches answers by it
++            for i in range(first, min(first + count, len(song.tracks))):
++                t = song.tracks[i]
++                _, vv, vs, pv, ps = _e16_state(i, t)
++                out += [t.name, int(t.color), vv, vs, pv, ps]
++            return tuple(out)
++        self.osc_server.add_handler("/live/mantra/e16/mix", e16_mix)
++
++        def e16_turn(params) -> Tuple:
++            song = Live.Application.get_application().get_document()
++            i, what = int(params[0]), str(params[1])
++            delta = float(params[2]) if len(params) > 2 else 0.0
++            if i < 0 or i >= len(song.tracks):
++                return (i, -1.0, "", 0.0, "")
++            t = song.tracks[i]
++            vol, pan = t.mixer_device.volume, t.mixer_device.panning
++            if what == "vol0":
++                vol.value = 0.85 if _e16_db(vol, 0.85) == 0.0 else _e16_value_for_db(vol, 0.0)   # Live's own 0 dB
++            elif what == "panC":
++                pan.value = 0.0
++            elif what == "vol" and delta:
++                cur = max(-70.0, _e16_db(vol, vol.value))
++                new = cur + delta
++                if (cur < 0.0 < new) or (cur > 0.0 > new):
++                    new = 0.0                                     # the detent at 0 dB
++                new = min(6.0, new)
++                if new <= -70.0:
++                    vol.value = float(vol.min)
++                elif new == 0.0 and _e16_db(vol, 0.85) == 0.0:
++                    vol.value = 0.85                              # the detent lands on Live's exact 0 dB
++                else:
++                    vol.value = _e16_value_for_db(vol, new)
++            elif what == "pan" and delta:
++                cur = pan.value * 50.0
++                new = cur + delta
++                if (cur < 0.0 < new) or (cur > 0.0 > new):
++                    new = 0.0                                     # the detent at C
++                new = round(max(-50.0, min(50.0, new)))
++                pan.value = new / 50.0
++            return _e16_state(i, t)
++        self.osc_server.add_handler("/live/mantra/e16/turn", e16_turn)

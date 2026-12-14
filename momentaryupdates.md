@@ -2,6 +2,14 @@
 
 Every request from Marko, word for word, before any code. Each item has a Status line.
 
+## 14.12.2026: E16 modes, the first one MIXING
+
+> Now we are working on my application Ableton Live Assistant. It needs to work in different modes, and for now we just need different E16 controlling modes. So for example we are creating the first mode called Mixing. When I press Mixing on my E16 ... in Ableton Live, vertical [column] 1 is the first channel, the second vertical [column] the second channel, then the third and fourth. So basically I'm controlling my mixer with the vertical lines: the top one is the level, after that comes the pan, and the [bottom] two are left for some plugins, we don't know which ones. So please make an E16 special tab in Ableton Live where I can see the device itself and I can switch it in the modes. For mixing mode I'm doing the first pass in my Ableton, so I just need to adjust levels and pannings on these four channels. So please do that now.
+
+(Dictated; relayed by the main session, 14.12.2026.)
+
+**Status (14.12.2026):** v45: the engine helpers/e16_modes.py (mode registry, MIXING) holds the E16 in Remote Mode, AbletonOSC /live/mantra/e16/*; the tab E16 MODES shows the device. See TAKEOVER v45.
+
 ## 13.12.2026: Analyze in djay Pro, the project fits the song
 
 > Since we now have a workflow for DJ Pro app 6, we need also to use this system to enhance projects in Ableton Live. If I put some random song inside, I can then open my Ableton assistant and just click "analyze in DJ Pro." Then it analyzes for the key changes, for the BPMs. My Ableton Live projects need to adjust so it fits any data which is useful for DJ Pro, which can be utilized, at least BPMs of the song. The project is basically like a hand in the glove for that song. We need to extract from DJ Pro.

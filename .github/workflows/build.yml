@@ -71,6 +71,8 @@ jobs:
         run: bash tests/pins.sh
       - name: Analyze in djay Pro (v42) - the plan and the set, without Live
         run: python3 tests/djay_plan_test.py
+      - name: E16 MODES (v45) - the MIXING map, pushes, bank, Shift, the Remote Mode bytes (no Live, no E16)
+        run: python3 tests/e16_modes_test.py
       - name: The pins hold (mutation) - stopped goes back to Continue Playback, the test MUST fail
         run: |
           mkdir -p "$RUNNER_TEMP/mt" && sed 's/        return .playFromInsertPoint/        return .continuePlayback/' app/Transport.swift > "$RUNNER_TEMP/mt/Transport.swift"
