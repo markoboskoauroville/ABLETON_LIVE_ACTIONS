@@ -50,8 +50,10 @@ final class E16ModesModule: NSObject, LiveModule, ObservableObject {
         E16ModesModule.get("/state") { [weak self] j in
             guard let self else { return }
             self.busy = false
+            let before = self.status()
             self.reachable = j != nil
             if let j { self.state = j }
+            if self.status() != before { UMBRELLA.paint() }      // the section's head says it too (v46)
         }
     }
     func liveCame() {}
@@ -173,6 +175,10 @@ struct E16Knob: View {
             ZStack {
                 Circle().trim(from: 0, to: 0.8).stroke(Color(white: 0.22), style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(126))
+                if bipolar {
+                    Circle().trim(from: 0.392, to: 0.408).stroke(Color(white: 0.55), style: StrokeStyle(lineWidth: 5))
+                        .rotationEffect(.degrees(126))                               // the centre mark (C)
+                }
                 if let v = value {
                     let a = max(0, min(1, v)) * 0.8
                     Circle().trim(from: bipolar ? min(0.4, a) : 0, to: bipolar ? max(0.4, a) : a)
