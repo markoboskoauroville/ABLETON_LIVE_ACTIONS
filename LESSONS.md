@@ -145,3 +145,9 @@ AbletonOSC moved to UDP 11010 (listen) / 11011 (reply) on 23.11.2026; Suno Bridg
 - **A readback can pass while the sample is OFFLINE**: Live keeps the warp markers and answers beat_to_sample_time. Check clip.file_path (empty when offline) and look at the set once. RelativePathType 3 is relative to a Live Project; a file outside it needs 1 (relative to the set's folder).
 - **Live writes "<song>.asd" next to a song it opens** (Preferences > Library > Create Analysis Files): copy into a throwaway folder for tests, never reference a file in a folder you must not write.
 - **A save dialog of a throwaway Untitled set** (Live quits clean only when nothing was changed): undo back to clean before opening another set; if the dialog came anyway, its "Don't Save" button answers AXPress (no mouse, no keys, Live not brought forward).
+
+## 14.12.2026: E16 MODES
+- liveosc.ask matches an answer by its first argument when the first argument asked is an int: a Mantra handler that takes an index must answer with that index first (the first /live/mantra/e16/mix answered the track count first and was "None").
+- Setting a Live volume by bisection on its display string lands near, not on, 0 dB (0.849987 shows "0.0 dB"); restore exactness needs Live's own value (0.85). A test that compares floats exactly catches it.
+- Two apps on one E16 in Remote Mode both hear every knob: ownership must be explicit (~/.config/mantra-e16-owner.json), and the app that yields must not send EXIT.
+- An app whose CoreMIDI client was created before MIDIServer restarted sees no endpoints until it restarts (AAM v41 said "E16 not found" with the E16 on USB).
