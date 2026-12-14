@@ -151,3 +151,5 @@ AbletonOSC moved to UDP 11010 (listen) / 11011 (reply) on 23.11.2026; Suno Bridg
 - Setting a Live volume by bisection on its display string lands near, not on, 0 dB (0.849987 shows "0.0 dB"); restore exactness needs Live's own value (0.85). A test that compares floats exactly catches it.
 - Two apps on one E16 in Remote Mode both hear every knob: ownership must be explicit (~/.config/mantra-e16-owner.json), and the app that yields must not send EXIT.
 - An app whose CoreMIDI client was created before MIDIServer restarted sees no endpoints until it restarts (AAM v41 said "E16 not found" with the E16 on USB).
+- A Swift ModuleSection head that calls status() does not observe the module: a module whose state changes must ask the Umbrella to paint (v46).
+- Accessibility press by identifier (`macro ax-do "<app>" AXPress "identifier=e16" --no-fallback`) tests a badge without the mouse or his screen; the path query "w0/0/0" form did not resolve.
