@@ -168,6 +168,9 @@ struct SettingsView: View {
         // v22 (22.11.2026, no-on-off-button.md): the app ON / OFF is gone; ✕ quits the app (refused while a macro runs). The
         // per-module ON / OFF and the dots on the tabs stay.
         HStack(spacing: 0) {
+            // v47 (14.12.2026): THE E16 BADGE (MANTRA_MANIFEST kits/e16-badge), before the title, the same spot in every app.
+            // Left click: the E16 works here (exclusive) and the E16 MODES tab opens; right click: its lights and screen.
+            if !u.shotMode { ALABadge(u: u).padding(.trailing, 10) }
             Text("ABLETON LIVE ASSISTANT").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(.white).padding(.trailing, 6)
             Spacer()
             Text("v\(VERSION)").font(.system(size: 11, design: .monospaced)).foregroundColor(GREY).padding(.trailing, 8)
@@ -214,14 +217,14 @@ struct SettingsView: View {
 let UMBRELLA = Umbrella()
 
 final class Delegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ n: Notification) { _ = UMBRELLA; watchOneTitle(); AppLog.write("started (pid \(ProcessInfo.processInfo.processIdentifier))"); Updater.checkAtStart() }   // asks to update at start (kit mac-updater)
+    func applicationDidFinishLaunching(_ n: Notification) { E16Theme.accent = { GREEN }; E16Theme.dim = { GREY }; E16Theme.ink = { .white }; E16Hub.shared.start(app: APP_NAME); _ = UMBRELLA; watchOneTitle(); AppLog.write("started (pid \(ProcessInfo.processInfo.processIdentifier))"); Updater.checkAtStart() }   // asks to update at start (kit mac-updater)
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
     // the star's open of a running app is a reopen: the window comes back (made again by the WindowGroup if closed)
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows, let w = s.windows.first(where: { $0.isMiniaturized }) { w.deminiaturize(nil); return false }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { AppLog.write("quit"); MidiHost.shared.shutdown(); for m in MODULES where !MidiShared.ids.contains(m.id) { m.setOn(false) } }
+    func applicationWillTerminate(_ n: Notification) { AppLog.write("quit"); E16Hub.shared.releaseAtQuit(); MidiHost.shared.shutdown(); for m in MODULES where !MidiShared.ids.contains(m.id) { m.setOn(false) } }
 }
 
 // A module that only has a name: the hidden render instance shows the tab row with the real titles and starts nothing.

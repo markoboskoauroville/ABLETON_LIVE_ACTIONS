@@ -101,7 +101,7 @@ struct E16View: View {
     var body: some View {
         let s = m.state
         let mode = s["mode"] as? String ?? "OFF"
-        let modes = s["modes"] as? [String] ?? ["MIXING", "OFF"]
+        let modes = s["modes"] as? [String] ?? ["MIXING"]
         let knobs = s["knobs"] as? [[String: Any]] ?? []
         let first = s["first_track"] as? Int ?? 1
         let total = s["tracks_in_set"] as? Int ?? 0
@@ -112,7 +112,8 @@ struct E16View: View {
                     Word(text: name, on: name == mode) { m.setMode(name) }
                 }
             }
-            Small(text: (s["about"] as? String ?? "") + (mode == "OFF" ? " OFF: the E16 is given back (Application Audio Mixer may hold it)." : ""))
+            Small(text: s["about"] as? String ?? "")
+            E16OwnerLine()
             Head(t: "THE E16")
             HStack(spacing: 10) {
                 Word(text: "◀", on: first > 1) { m.bank(-1) }
@@ -125,7 +126,7 @@ struct E16View: View {
                     .foregroundColor((s["connected"] as? Bool) == true ? GREEN : AMBER)
             }
             E16Device(knobs: knobs, title: s["title"] as? String ?? "", shift: (s["shift"] as? Bool) == true)
-            Small(text: "On the E16: push a volume knob = 0 dB, push a pan knob = C; Shift + turn = fine. Shift + turn knob 16 = next / previous 4 tracks. Shift + push knob 2 = MIXING, Shift + push knob 4 = OFF.")
+            Small(text: "On the E16: push a volume knob = 0 dB, push a pan knob = C; Shift + turn = fine. Shift + turn knob 16 = next / previous 4 tracks. Shift + push knob 2 = MIXING. Which app the E16 works in: the E16 badge at the upper left (left click = here, right click = lights).")
         }
     }
 }
@@ -199,5 +200,31 @@ struct E16Knob: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.16)))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("knob \(n): \(what.isEmpty ? "unassigned" : what) \(text)")
+    }
+}
+
+/// the E16 badge of this app: lit while the E16 works here; a click takes it and opens this tab (switching E16 MODES on)
+struct ALABadge: View {
+    @ObservedObject var u: Umbrella
+    @ObservedObject var hub = E16Hub.shared
+    var body: some View {
+        let m = MODULES.first { $0.id == "e16" } as? E16ModesModule
+        E16Badge(connected: m.map { ($0.state["connected"] as? Bool) == true || !hub.mine } ?? true, onTake: {
+            if u.on["e16"] != true { u.setModule("e16", true) }
+            u.tab = "e16"
+            AppLog.write("e16: badge clicked, the E16 works here")
+        })
+    }
+}
+
+/// where the E16 works now (the badge's owner, kits/e16-badge)
+struct E16OwnerLine: View {
+    @ObservedObject var hub = E16Hub.shared
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(hub.mine ? "THE E16 WORKS HERE" : (hub.holder.map { "THE E16 WORKS IN " + $0.uppercased() } ?? "NOBODY HOLDS THE E16"))
+                .font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundColor(hub.mine ? GREEN : AMBER)
+            if !hub.mine { Word(text: "TAKE IT HERE", on: false) { hub.claim() } }
+        }
     }
 }

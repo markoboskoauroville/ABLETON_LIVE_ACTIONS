@@ -8,6 +8,7 @@ e = M.Engine(device=False)
 e.ntracks = 6
 e.tracks = {i: e.entry("T%d" % (i + 1), 0x336699, 0.85, "0.0 dB", 0.0, "C") for i in range(4)}
 e.aam_level = (0.5, False, 9e18)
+e.connected = True                       # as if the badge gave the E16 to this app (no device: send() does nothing)
 got = []
 e.queue_turn = lambda i, what, d: got.append((i, what, round(d, 3)))
 fail = 0
@@ -29,6 +30,7 @@ check("Shift + turn = 0.1 dB", got == [(0, "vol", 0.1)])
 e.heard([0x90, 16, 127]); e.heard([0xB0, 16, 1]); e.heard([0x80, 16, 0]); check("Shift + knob 16 = next bank", e.bank == 1)
 e.heard([0x90, 16, 127]); e.heard([0xB0, 16, 1]); e.heard([0x80, 16, 0]); check("bank stops at the last tracks", e.bank == 1)
 e.set_bank(0); e.tracks = {i: e.entry("T%d" % (i + 1), 0x336699, 0.85, "0.0 dB", 0.0, "C") for i in range(4)}
+e.connected = False; got.clear(); e.heard([0xB0, 1, 1]); check("not the holder: knobs ignored", not got); e.connected = True
 k = e.mode.knobs()
 check("16 knobs", len(k) == 16)
 check("labels row 1 = names", [x["label"] for x in k[:4]] == ["T1", "T2", "T3", "T4"])

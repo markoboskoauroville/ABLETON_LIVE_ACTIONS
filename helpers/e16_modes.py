@@ -15,15 +15,19 @@ MODES is a registry: each mode is a 4 x 4 map (turn, push, label, ring per knob)
     row 1 = volume (dB steps, fine around 0 dB, a detent at 0 dB; push = 0 dB; Shift + turn = 0.1 dB)
     row 2 = pan (Live's units 50L..C..50R, a detent at C; push = C)
     rows 3, 4 = reserved for plugins, unassigned ("-")
-On the E16 itself: hold Shift and push knob 2 = MIXING, Shift + push knob 4 = OFF: the E16 given back (Remote Mode exits,
-Application Audio Mixer may take it again; the engine keeps listening, so Shift + push knob 2 takes it again).
+On the E16 itself: hold Shift and push knob 2 = MIXING (more modes on knobs 3, 4 later).
+
+ONE OWNER (v47, 14.12.2026, MANTRA_MANIFEST modules/e16-one-owner.md): the engine holds the E16 ONLY while
+~/.config/mantra-e16-owner.json names "Ableton Live Assistant (Mantra)" with a living pid; that file is written by the
+E16 badge (kits/e16-badge) when Marko clicks it in the Assistant. Otherwise the engine sends nothing to the E16 (no EXIT
+either: the other app holds Remote Mode) and ignores its knobs. The lights come from ~/.config/mantra-e16-light.json.
 
 Live is reached through AbletonOSC's Mantra handlers /live/mantra/e16/mix and /live/mantra/e16/turn (the dB math is done
 inside Live with its own display strings), through liveosc.py (use, let go).
 
 API on 127.0.0.1:8976 (the Assistant's E16 tab reads it):
     GET  /state                 mode, modes, bank, connected, the 16 knobs (label, what, text, value) and the tracks
-    POST /mode   {"mode": "MIXING" | "OFF"}
+    POST /mode   {"mode": "MIXING"}
     POST /bank   {"delta": 1 | -1} or {"bank": n}
     POST /inject {"bytes": [176, 1, 1]}   the same path as a real message from the E16 (tests without a hand)
     POST /quit
@@ -47,6 +51,21 @@ from liveosc import ask  # noqa: E402
 
 PORT = 8976
 OWNER = os.path.expanduser("~/.config/mantra-e16-owner.json")
+LIGHT = os.path.expanduser("~/.config/mantra-e16-light.json")
+APP = "Ableton Live Assistant (Mantra)"
+
+
+def owner_is_us():
+    """the badge chose this app: the owner file names it and its process lives"""
+    try:
+        with open(OWNER) as f:
+            j = json.load(f)
+        if j.get("owner") != APP:
+            return False
+        os.kill(int(j.get("pid", 0)), 0)
+        return int(j.get("pid", 0)) > 0
+    except (OSError, ValueError, TypeError):
+        return False
 LOCKFILE = os.path.expanduser("~/.config/mantra-e16-engine.lock")
 LOG = os.path.expanduser("~/Library/Logs/Ableton Live Assistant (Mantra)/e16.log")
 E16_NAME = "OXI E16 Port 1"
@@ -87,6 +106,7 @@ def sysex(ident, payload=()):
 
 ENTER = sysex([0x06, 0x55])
 EXIT = sysex([0x06, 0x00])
+CLEAR = sysex([0x06, 0x07])      # OLED CLEAR: the screen dark (the light panel's SCREEN OFF)
 
 
 def ascii_(s, n):
@@ -207,11 +227,9 @@ class Mixing:
 
 
 MODES = {"MIXING": Mixing}          # the registry: one class per mode, each a 4 x 4 map. More come later.
-# Shift + push a knob of the top row chooses the mode: knob 2 = MIXING, knob 3 = the next mode, knob 4 = OFF (the E16 given
-# back to Application Audio Mixer). Not knob 1: in AAM's Remote Mode its push mutes the Mac's MASTER, while AAM ignores the
-# pushes of knobs 2-4, so the same gesture is safe whoever holds the E16.
+# Shift + push a knob of the top row chooses the mode while the E16 works here: knob 2 = MIXING, knobs 3 and 4 for the next
+# modes. Which app the E16 works in is chosen only by the E16 badge (a click), never from the device.
 MODE_KEYS = {1: "MIXING"}
-OFF_KEY = 3
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -236,7 +254,8 @@ class Engine:
         self.sent_labels = None
         self.sent_rings = None
         self.last_ring_t = 0.0
-        self.aam_level = (0.3, False, 0.0)    # LED level from Application Audio Mixer (his brightness), muted, read time
+        self.aam_level = (1.0, False, 0.0)    # LED level from the shared light file, muted, read time
+        self.screen = True
         self.running = True
         self.events = []            # last messages, for /state
 
@@ -315,13 +334,15 @@ class Engine:
 
     # --- the LED level: Application Audio Mixer's brightness (his setting for the night) ---
     def led_level(self):
+        """the lights of every app (kits/e16-badge E16Light, the badge's right click)"""
         lvl, muted, t = self.aam_level
-        if time.time() - t > 5:
+        if time.time() - t > 1:
             try:
-                with urllib.request.urlopen("http://127.0.0.1:8855/e16", timeout=0.3) as f:
-                    j = json.loads(f.read())
-                lvl, muted = float(j.get("led_level", 0.3)), bool(j.get("leds_muted", False))
-            except Exception:        # noqa: BLE001
+                with open(LIGHT) as f:
+                    j = json.load(f)
+                lvl, muted = float(j.get("brightness", 1)), bool(j.get("leds_muted", False))
+                self.screen = float(j.get("screen", 1)) >= 0.5
+            except (OSError, ValueError):
                 pass
             self.aam_level = (lvl, muted, time.time())
         return 0.0 if muted else max(0.0, min(1.0, lvl))
@@ -365,12 +386,11 @@ class Engine:
             time.sleep(0.25)
         self.connected = True
         self.sent_labels = self.sent_rings = None
-        log("E16 connected, Remote Mode", "ACK" if self.acked else "(no ACK; the device enters anyway)")
-        self.write_owner()
+        log("E16 held here, Remote Mode", "ACK" if self.acked else "(no ACK; the device enters anyway)")
         self.draw()
 
-    def disconnect(self, close_ports=False):
-        if self.connected:
+    def disconnect(self, close_ports=False, exit_remote=True):
+        if self.connected and exit_remote:
             self.send(EXIT)
             time.sleep(0.05)
         if close_ports:
@@ -381,17 +401,7 @@ class Engine:
                     pass
             self.midi_in = self.midi_out = None
         self.connected = False
-        try:
-            os.remove(OWNER)
-        except OSError:
-            pass
-        log("E16 let go (Remote Mode exit)")
-
-    def write_owner(self):
-        os.makedirs(os.path.dirname(OWNER), exist_ok=True)
-        with open(OWNER, "w") as f:
-            json.dump({"owner": "Ableton Live Assistant (Mantra)", "mode": self.mode_name, "pid": os.getpid(),
-                       "since": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+        log("E16 let go", "(EXIT)" if exit_remote else "(quietly: another app holds it)")
 
     def send(self, b):
         if self.midi_out is not None:
@@ -408,7 +418,7 @@ class Engine:
             if b[:6] == HEADER and len(b) >= 8 and b[6] == 0x06 and b[7] == 0x53:
                 self.acked = True
             return
-        if len(b) < 3:
+        if len(b) < 3 or not self.connected:          # not holding the E16: its knobs belong to another app
             return
         kind = b[0] & 0xF0
         if kind == 0xB0 and 1 <= b[1] <= 16:
@@ -431,8 +441,6 @@ class Engine:
             if self.shift:
                 if note in MODE_KEYS:
                     self.set_mode(MODE_KEYS[note])
-                elif note == OFF_KEY:
-                    self.set_mode("OFF")
                 return
             if self.mode_name != "OFF":
                 self.mode.push(note, False)
@@ -461,10 +469,6 @@ class Engine:
             return False
         self.mode_name, self.mode = name, MODES[name](self)
         log("mode", name)
-        if self.device and not self.connected:
-            self.connect()
-        else:
-            self.write_owner() if self.connected else None
         self.draw()
         return True
 
@@ -474,7 +478,11 @@ class Engine:
         knobs = self.mode.knobs()
         labels = [k["label"] for k in knobs]
         title = self.mode.title()
-        if force or (title, labels) != self.sent_labels:
+        if not self.screen:
+            if force or self.sent_labels != "clear":
+                self.send(CLEAR)
+                self.sent_labels = "clear"
+        elif force or (title, labels) != self.sent_labels:
             self.send(msg_labels(title, labels))
             self.sent_labels = (title, labels)
         rings = [k["ring"] for k in knobs]
@@ -488,23 +496,22 @@ class Engine:
     def device_loop(self):
         n = 0
         while self.running:
-            time.sleep(0.5)
+            time.sleep(0.25)
             n += 1
             if not self.device:
                 continue
-            if self.mode_name == "OFF":
-                if self.midi_out is None and n % 6 == 0:
-                    try:
-                        self.open_ports()
-                    except Exception as ex:   # noqa: BLE001
-                        log("ports error", ex)
+            mine = owner_is_us()
+            if self.connected and not mine:
+                log("the E16 now works in another app")
+                self.disconnect(exit_remote=False)            # quietly: the new holder has entered Remote Mode
                 continue
-            if not self.connected and n % 6 == 0:
+            if mine and not self.connected:
                 try:
                     self.connect()
                 except Exception as ex:   # noqa: BLE001
                     log("connect error", ex)
-            elif self.connected and n % 6 == 0:
+                continue
+            if self.connected and n % 12 == 0:
                 import rtmidi
                 if not any(E16_NAME in x for x in rtmidi.MidiOut().get_ports()):
                     log("E16 unplugged")
@@ -515,12 +522,16 @@ class Engine:
                         except Exception:  # noqa: BLE001
                             pass
                     self.midi_in = self.midi_out = None
-            if self.connected and n % 20 == 0:
-                self.draw(force=True)         # a sleeping or re-plugged E16 gets its picture back
+            if self.connected:
+                self.led_level()
+                if n % 40 == 0:
+                    self.draw(force=True)         # a sleeping or re-plugged E16 gets its picture back
+                else:
+                    self.draw()
 
     def state(self):
         knobs = self.mode.knobs() if self.mode_name != "OFF" else []
-        return {"mode": self.mode_name, "modes": list(MODES) + ["OFF"], "about": getattr(self.mode, "about", ""),
+        return {"mode": self.mode_name, "modes": list(MODES), "holds_e16": self.connected, "owner_is_us": owner_is_us(), "about": getattr(self.mode, "about", ""),
                 "bank": self.bank, "first_track": self.bank * 4 + 1, "tracks_in_set": self.ntracks,
                 "connected": self.connected, "device": self.device, "shift": self.shift,
                 "title": self.mode.title() if self.mode_name != "OFF" else "",
@@ -573,7 +584,10 @@ class Api(BaseHTTPRequestHandler):
 
 def stop(*_):
     ENGINE.running = False
-    ENGINE.disconnect(close_ports=True)
+    # EXIT only when no other app will take the E16 (another app named, or AAM running as the default holder)
+    import subprocess
+    other = not owner_is_us() and (os.path.exists(OWNER) or subprocess.run(["pgrep", "-x", "AppAudioMixer"], capture_output=True).returncode == 0)
+    ENGINE.disconnect(close_ports=True, exit_remote=not other)
     os._exit(0)
 
 
@@ -593,11 +607,6 @@ def main():
     threading.Thread(target=ENGINE.live_loop, daemon=True).start()
     threading.Thread(target=ENGINE.device_loop, daemon=True).start()
     ENGINE.refresh()
-    if ENGINE.device:
-        try:
-            ENGINE.connect()
-        except Exception as ex:  # noqa: BLE001
-            log("connect error", ex)
     ThreadingHTTPServer(("127.0.0.1", PORT), Api).serve_forever()
 
 
