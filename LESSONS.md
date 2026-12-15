@@ -153,3 +153,11 @@ AbletonOSC moved to UDP 11010 (listen) / 11011 (reply) on 23.11.2026; Suno Bridg
 - An app whose CoreMIDI client was created before MIDIServer restarted sees no endpoints until it restarts (AAM v41 said "E16 not found" with the E16 on USB).
 - A Swift ModuleSection head that calls status() does not observe the module: a module whose state changes must ask the Umbrella to paint (v46).
 - Accessibility press by identifier (`macro ax-do "<app>" AXPress "identifier=e16" --no-fallback`) tests a badge without the mouse or his screen; the path query "w0/0/0" form did not resolve.
+
+## 15.12.2026 (v49): the E16 smooth
+- **A Control Surface's OSC socket is read on Live's 100 ms tick; its MIDI input is not.** Anything that must follow a hand goes to Live as MIDI into a Control Surface (receive_midi), never through AbletonOSC. Measure before fixing: the v48 path was median 404 ms with 17 clicks landing at once, read-only on the open set.
+- **Never wait for an answer in the path of a hand.** Fire-and-forget the turn, predict the value, let Live's answer correct it only when every turn is answered (counting answers), so the ring never jumps back.
+- **A throttle without a trailing send leaves the last value behind** (40 ms throttle + 0.25 s redraw = up to 250 ms late on the final ring). A draw loop with a dirty flag always sends the last change.
+- **A poll is old news**: it must not overwrite a value the hand set in the last half second.
+- **Live lists new Remote Scripts only at its start**: shipping one means one Live restart and one slot chosen by hand; say so, never edit Preferences.cfg while Live runs.
+- **An icon is centred only when ink and box have the same parity**: an odd ink in an even bar is half a pixel off whatever the code says; draw whole-point rectangles into an image exactly the item's size.

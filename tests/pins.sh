@@ -20,8 +20,9 @@ need build.sh 'shared/*.swift'
 need shared.sha256 ''
 need .gitmodules 'MANTRA_MIDI_MODULES'
 need app/Main.swift '--studio-shot'
-# v39: the menu-bar item reads LIVE AST (Marko, 29.11.2026)
-need app/Main.swift 'item.button?.title = "LIVE AST"'
+# v49: the menu-bar item is the Ableton Live mark in copper, no text (Marko, 15.12.2026; replaces v39's LIVE AST)
+need app/Main.swift 'item.button?.title = ""; item.button?.image = mark'
+need app/Main.swift 'HoverCard.attach(to: item, autoPipe: false)'
 need app/Shortcuts.swift 'ableton-assistant-shortcuts'
 need app/A1Shortcuts.swift 'ableton-assistant-shortcuts.json'
 need app/A1Shortcuts.swift 'com.mantra.launcher.box'
