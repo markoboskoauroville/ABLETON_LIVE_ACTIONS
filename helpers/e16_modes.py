@@ -35,6 +35,15 @@ The owner of the E16 is written to ~/.config/mantra-e16-owner.json while the eng
 
     python3 e16_modes.py                 run (the Assistant's E16 tab starts it)
     python3 e16_modes.py --no-device     run without the E16 (the API and Live only; tests)
+
+THE FAST PATH (v49, 15.12.2026; Marko: "E16 control is still stuttering, it's not smooth ... It's slow when I start to
+do things. It's jumpy and unsmooth."). AbletonOSC reads its socket only on Live's 100 ms control tick and every turn
+waited for its answer, so the turns piled up and landed as jumps. Now every turn goes at once, fire-and-forget, as a
+MIDI CC to the CoreMIDI source "Mantra E16 Live" that this engine creates; Live's Control Surface "Mantra E16"
+(helpers/Mantra_E16, installed into Live's User Library by this engine) applies it the moment it arrives and answers on
+UDP 127.0.0.1:11013. The rings and the screen are drawn at once from the predicted value (the same step rule as the
+script) and corrected by the script's answers. Without the script (not chosen in Live, or Live not started again yet)
+the turns take the old AbletonOSC path, still with the new acceleration and the 50 Hz drawing.
 """
 import fcntl
 import json
@@ -44,6 +53,9 @@ import sys
 import threading
 import time
 import urllib.request
+import shutil
+import socket
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -77,6 +89,82 @@ LOCKFILE = os.path.expanduser("~/.config/mantra-e16-engine.lock")
 LOG = os.path.expanduser("~/Library/Logs/Ableton Live Assistant (Mantra)/e16.log")
 E16_NAME = "OXI E16 Port 1"
 HEADER = [0xF0, 0x00, 0x21, 0x5B, 0x02, 0x01]
+VPORT = "Mantra E16 Live"          # the CoreMIDI source the Remote Script listens to
+FAST_PORT = 11013                  # the Remote Script's answers (UDP)
+SCRIPT_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Mantra_E16", "__init__.py")
+SCRIPT_DST = os.path.expanduser("~/Music/Ableton/User Library/Remote Scripts/Mantra_E16")
+
+
+def install_script():
+    """Live's Control Surface "Mantra E16" into the User Library (Live lists it from its next start)"""
+    root = os.path.dirname(SCRIPT_DST)
+    if not os.path.isdir(root):
+        return "no Remote Scripts folder"
+    dst = os.path.join(SCRIPT_DST, "__init__.py")
+    try:
+        with open(SCRIPT_SRC, "rb") as a:
+            new = a.read()
+        try:
+            with open(dst, "rb") as b:
+                if b.read() == new:
+                    return "up to date"
+        except OSError:
+            pass
+        os.makedirs(SCRIPT_DST, exist_ok=True)
+        shutil.copyfile(SCRIPT_SRC, dst)
+        shutil.rmtree(os.path.join(SCRIPT_DST, "__pycache__"), ignore_errors=True)
+        return "installed"
+    except OSError as ex:
+        return "error %s" % ex
+
+
+# --- the step rules, the same as helpers/Mantra_E16 (tests/e16_modes_test.py compares them) ---
+def vol_step(cur, delta):
+    cur = max(-70.0, cur)
+    new = round(cur + delta, 2)
+    if (cur < 0.0 < new) or (cur > 0.0 > new):
+        new = 0.0
+    return min(6.0, new)
+
+
+def pan_step(cur, delta):
+    new = cur + delta
+    if (cur < 0.0 < new) or (cur > 0.0 > new):
+        new = 0.0
+    return float(round(max(-50.0, min(50.0, new))))
+
+
+def pan_text(units):
+    u = int(round(units))
+    return "C" if u == 0 else "%d%s" % (abs(u), "L" if u < 0 else "R")
+
+
+def vol_text(db):
+    return "-inf dB" if db <= -70.0 else "%.1f dB" % db
+
+
+class Accel:
+    """a gentle, immediate acceleration: the first click moves at once by the base step; only a fast hand (clicks
+    closer than 60 ms, smoothed) grows the step, up to 3 x at 10 ms"""
+    def __init__(self):
+        self.last, self.ema = {}, {}
+
+    def factor(self, knob, now):
+        dt = now - self.last.get(knob, -1.0)
+        self.last[knob] = now
+        if dt > 0.25:
+            e = 0.25
+        else:
+            e = 0.6 * self.ema.get(knob, 0.25) + 0.4 * dt
+        self.ema[knob] = e
+        return 1.0 + 2.0 * max(0.0, min(1.0, (0.06 - e) / 0.05))
+
+
+def vol_base(db):
+    """dB per click: fine around 0 dB, coarser far below"""
+    if db is None or abs(db) < 3.0:
+        return 0.2
+    return 1.0 if db < -30.0 else 0.5
 
 
 def log(*a):
@@ -158,16 +246,14 @@ class Mixing:
 
     def __init__(self, engine):
         self.e = engine
-        self.recent = {}          # knob -> [times of the last messages], for the acceleration
+        self.acc = Accel()
 
     def track_of(self, knob):
         return self.e.bank * 4 + knob % 4
 
-    def accel(self, knob, raw):
-        now = time.time()
-        t = [x for x in self.recent.get(knob, []) if now - x < 0.15] + [now]
-        self.recent[knob] = t
-        return abs(raw) * (1.0 + min(len(t) - 1, 10) * 0.15) * (1 if raw > 0 else -1)
+    def accel(self, knob, raw, now=None):
+        f = self.acc.factor(knob, time.time() if now is None else now)
+        return abs(raw) * f * (1 if raw > 0 else -1)
 
     def turn(self, knob, raw, shift):
         row = knob // 4
@@ -179,14 +265,11 @@ class Mixing:
             if shift:
                 d = 0.1 * (1 if raw > 0 else -1)
             else:
-                db = tr.get("db")
-                base = 0.25 if (db is not None and abs(db) < 3.0) else 0.5      # fine steps around 0 dB
-                d = base * self.accel(knob, raw)
-            self.e.queue_turn(i, "vol", d)
+                d = vol_base(tr.get("db")) * self.accel(knob, raw)
+            self.e.turn_to_live(i, "vol", d)
         else:
             d = (1 if raw > 0 else -1) if shift else self.accel(knob, raw)
-            d = int(round(d)) or (1 if raw > 0 else -1)
-            self.e.queue_turn(i, "pan", d)
+            self.e.turn_to_live(i, "pan", d)
         self.e.touched = (knob, time.time())
 
     def push(self, knob, shift):
@@ -194,7 +277,7 @@ class Mixing:
         i = self.track_of(knob)
         if self.e.track(i) is None or row > 1:
             return
-        self.e.queue_turn(i, "vol0" if row == 0 else "panC", 0)
+        self.e.turn_to_live(i, "vol0" if row == 0 else "panC", 0)
         self.e.touched = (knob, time.time())
 
     def knobs(self):
@@ -266,6 +349,18 @@ class Engine:
         self.screen_sent = None                # the last LABELS message (title, labels), for GET /state
         self.running = True
         self.events = []            # last messages, for /state
+        # the fast path (v49)
+        self.vout = None            # the virtual MIDI source "Mantra E16 Live"
+        self.vlock = threading.Lock()
+        self.dlock = threading.Lock()
+        self.dirty = threading.Event()
+        self.fast_seen = 0.0        # the last heartbeat of the Remote Script
+        self.fast_bank_sent = None
+        self.curve = []             # [(value, dB)] Live's fader, from the script
+        self.carry = {}             # (track, what) -> what is left below one step
+        self.outstanding = {}       # track -> [send times] not yet answered
+        self.lat = deque(maxlen=300)
+        self.script_install = ""
 
     # --- Live ---
     def track(self, i):
@@ -283,8 +378,16 @@ class Engine:
         for n in range((len(r) - 2) // 6):
             name, colour, vv, vs, pv, ps = r[2 + n * 6: 8 + n * 6]
             fresh[first + n] = self.entry(name, colour, vv, vs, pv, ps)
+        now = time.time()
         with self.plock:
             if first == self.bank * 4:
+                for i, f in fresh.items():
+                    old = self.tracks.get(i)
+                    # a poll is up to a tick old: it never overwrites what the hand did in the last 0.6 s (no jump back)
+                    if old and (now - old.get("t_local", 0) < 0.6 or self.outstanding.get(i)):
+                        for key in ("vol", "vtext", "db", "pan", "ptext", "t_local"):
+                            if key in old:
+                                f[key] = old[key]
                 self.tracks = fresh
 
     @staticmethod
@@ -300,6 +403,157 @@ class Engine:
     def entry(self, name, colour, vv, vs, pv, ps):
         return {"name": name, "colour": int(colour), "vol": float(vv), "vtext": vs, "db": self.db_of(vs),
                 "pan": float(pv), "ptext": ps}
+
+    # --- the fast path ---
+    def fast(self):
+        return self.vout is not None and time.time() - self.fast_seen < 2.5
+
+    def turn_to_live(self, i, what, d):
+        """a turn goes to Live: at once through the Remote Script when it is there, else through AbletonOSC"""
+        if self.fast() and i < 128:
+            self.fast_turn(i, what, d)
+        else:
+            self.queue_turn(i, what, d)
+
+    def vsend(self, b):
+        with self.vlock:
+            if self.vout is not None:
+                try:
+                    self.vout.send_message(b)
+                except Exception as ex:  # noqa: BLE001
+                    log("fast send error", ex)
+
+    def fast_turn(self, i, what, d):
+        now = time.time()
+        msgs = []
+        with self.plock:
+            tr = self.tracks.get(i)
+            if what in ("vol0", "panC"):
+                self.carry.pop((i, what[:3]), None)
+                msgs.append([0xB2, i, 1 if what == "vol0" else 2])
+                if tr:
+                    if what == "vol0":
+                        self.predict_vol(tr, 0.0)
+                    else:
+                        tr["pan"], tr["ptext"] = 0.0, "C"
+            else:
+                unit = 0.1 if what == "vol" else 1.0
+                total = self.carry.get((i, what), 0.0) + d / unit
+                n = int(total + (0.5 if total > 0 else -0.5)) if what == "pan" else int(round(total, 6))
+                if what == "pan" and n == 0 and d:
+                    n = 1 if d > 0 else -1                       # every click of a pan moves
+                self.carry[(i, what)] = 0.0 if what == "pan" else total - n
+                if n == 0:
+                    return
+                if tr:
+                    if what == "vol":
+                        cur = tr["db"] if tr.get("db") is not None else 0.0
+                        self.predict_vol(tr, vol_step(cur, n * 0.1))
+                    else:
+                        u = pan_step(tr["pan"] * 50.0, n)
+                        tr["pan"], tr["ptext"] = u / 50.0, pan_text(u)
+                ch = 0xB0 if what == "vol" else 0xB1
+                while n:
+                    k = max(-63, min(63, n))
+                    msgs.append([ch, i, k & 0x7F])
+                    n -= k
+            if tr:
+                tr["t_local"] = now
+            q = self.outstanding.setdefault(i, [])
+            q += [now] * len(msgs)
+        for m in msgs:
+            self.vsend(m)
+        self.dirty.set()
+
+    def predict_vol(self, tr, db):
+        tr["db"], tr["vtext"] = db, vol_text(db)
+        c = self.curve
+        if db <= -70.0:
+            tr["vol"] = 0.0
+        elif len(c) > 2:
+            for (v0, d0), (v1, d1) in zip(c, c[1:]):
+                if d0 <= db <= d1:
+                    tr["vol"] = v0 + (v1 - v0) * ((db - d0) / (d1 - d0) if d1 > d0 else 0.0)
+                    break
+            else:
+                tr["vol"] = c[-1][0] if db > c[-1][1] else c[0][0]
+
+    def fast_heard(self, j):
+        """an answer of the Remote Script"""
+        now = time.time()
+        k = j.get("k")
+        if k == "hb":
+            was = self.fast()
+            self.fast_seen = now
+            if j.get("curve"):
+                self.curve = [(float(a), float(b)) for a, b in j["curve"] if b > -199]
+            if not was:
+                log("fast path: Live's Mantra E16 script answers")
+            if j.get("bank") != self.bank or not was:
+                self.vsend([0xB3, 0, self.bank & 0x7F])
+            return
+        if k == "bye":
+            self.fast_seen = 0.0
+            log("fast path: the script said goodbye")
+            return
+        if k != "v":
+            return
+        i = int(j.get("t", -1))
+        with self.plock:
+            q = self.outstanding.get(i, [])
+            if j.get("ack"):
+                if q:
+                    self.lat.append(now - q.pop(0))
+                if q:
+                    return                                   # more turns are on their way: the prediction leads
+            elif q:
+                return
+            t = self.tracks.get(i)
+            if t and "vv" in j:
+                t.update(self.entry(t["name"], t["colour"], j["vv"], j["vs"], j["pv"], j["ps"]))
+                t["t_local"] = now
+        self.dirty.set()
+
+    def fast_listen(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.bind(("127.0.0.1", FAST_PORT))
+        except OSError as ex:
+            log("fast path: UDP %d busy (%s)" % (FAST_PORT, ex))
+            return
+        while self.running:
+            try:
+                data = s.recv(65536)
+                self.fast_heard(json.loads(data))
+            except Exception as ex:  # noqa: BLE001
+                log("fast answer error", ex)
+
+    def open_vport(self):
+        try:
+            import rtmidi
+            o = rtmidi.MidiOut()
+            o.open_virtual_port(VPORT)
+            self.vout = o
+            log("virtual MIDI source", VPORT, "open")
+        except Exception as ex:  # noqa: BLE001
+            log("virtual MIDI source error", ex)
+
+    def draw_loop(self):
+        """the rings and the screen follow the hand: drawn when something changed, at most 50 times a second,
+        and always once more after the last change"""
+        while self.running:
+            self.dirty.wait(0.5)
+            if not self.dirty.is_set():
+                now = time.time()
+                with self.plock:
+                    for i, q in self.outstanding.items():
+                        if q and now - q[-1] > 0.5:
+                            log("fast path: %d answers missing for track %d" % (len(q), i + 1))
+                            q.clear()
+                continue
+            self.dirty.clear()
+            self.draw()
+            time.sleep(0.02)
 
     def queue_turn(self, i, what, d):
         with self.plock:
@@ -332,13 +586,14 @@ class Engine:
                         t = self.tracks.get(i)
                         if t:
                             t.update(self.entry(t["name"], t["colour"], r[1], r[2], r[3], r[4]))
+                            t["t_local"] = time.time()
             if work:
-                self.draw()
-            if time.time() - last_poll > 0.2 and not work:
+                self.dirty.set()
+            if time.time() - last_poll > (0.4 if self.fast() else 0.2) and not work:
                 last_poll = time.time()
                 if self.mode_name != "OFF":
                     self.refresh()
-                    self.draw()
+                    self.dirty.set()
 
     # --- the LED level: Application Audio Mixer's brightness (his setting for the night) ---
     def led_level(self):
@@ -462,6 +717,7 @@ class Engine:
                 self.tracks = {}
             self.touched = (None, 0.0)
             log("bank", n + 1, "tracks %d-%d" % (n * 4 + 1, n * 4 + 4))
+            self.vsend([0xB3, 0, n & 0x7F])
             self.wake.set()
 
     def set_mode(self, name):
@@ -481,6 +737,10 @@ class Engine:
         return True
 
     def draw(self, force=False):
+        with self.dlock:
+            self._draw(force)
+
+    def _draw(self, force=False):
         if not self.connected or self.mode_name == "OFF":
             return
         knobs = self.mode.knobs()
@@ -497,10 +757,9 @@ class Engine:
         rings = [k["ring"] for k in knobs]
         key = json.dumps(rings, sort_keys=True)
         if force or key != self.sent_rings:
-            if time.time() - self.last_ring_t >= 0.04:
-                self.send(msg_rings(rings))
-                self.sent_rings = key
-                self.last_ring_t = time.time()
+            self.send(msg_rings(rings))            # the pace is the draw loop's (50 Hz), the last change always sent
+            self.sent_rings = key
+            self.last_ring_t = time.time()
 
     def device_loop(self):
         n = 0
@@ -546,7 +805,15 @@ class Engine:
                 "connected": self.connected, "device": self.device, "shift": self.shift,
                 "title": self.mode.title() if self.mode_name != "OFF" else "",
                 "knobs": [{k2: v for k2, v in k.items()} for k in knobs], "led_level": self.aam_level[0],
-                "events": self.events[-10:]}
+                "events": self.events[-10:], "fast": self.fast_state()}
+
+    def fast_state(self):
+        lat = sorted(self.lat)
+        def pct(p):
+            return round(lat[min(len(lat) - 1, int(p * len(lat)))] * 1000, 2) if lat else None
+        return {"live_script": self.fast(), "vport": self.vout is not None, "script_install": self.script_install,
+                "answers": len(lat), "median_ms": pct(0.5), "p95_ms": pct(0.95),
+                "how": "Live: Settings > Link, Tempo & MIDI > a free Control Surface = Mantra E16, Input = %s" % VPORT}
 
 
 ENGINE = None
@@ -614,6 +881,11 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     log("E16 engine start, mode", ENGINE.mode_name, "pid", os.getpid())
+    ENGINE.script_install = install_script()
+    log("Live's Mantra E16 script:", ENGINE.script_install)
+    ENGINE.open_vport()
+    threading.Thread(target=ENGINE.fast_listen, daemon=True).start()
+    threading.Thread(target=ENGINE.draw_loop, daemon=True).start()
     threading.Thread(target=ENGINE.live_loop, daemon=True).start()
     threading.Thread(target=ENGINE.device_loop, daemon=True).start()
     ENGINE.refresh()

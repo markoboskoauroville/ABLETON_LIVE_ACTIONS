@@ -126,6 +126,7 @@ struct E16View: View {
                     .foregroundColor((s["connected"] as? Bool) == true ? GREEN : AMBER)
             }
             E16Device(knobs: knobs, title: s["title"] as? String ?? "", shift: (s["shift"] as? Bool) == true)
+            E16FastLine(fast: s["fast"] as? [String: Any] ?? [:])
             Small(text: "On the E16: push a volume knob = 0 dB, push a pan knob = C; Shift + turn = fine. Shift + turn knob 16 = next / previous 4 tracks. Shift + push knob 2 = MIXING. Which app the E16 works in: the E16 badge at the upper left (left click = here, right click = lights).")
         }
     }
@@ -225,6 +226,23 @@ struct E16OwnerLine: View {
             Text(hub.mine ? "THE E16 WORKS HERE" : (hub.holder.map { "THE E16 WORKS IN " + $0.uppercased() } ?? "NOBODY HOLDS THE E16"))
                 .font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundColor(hub.mine ? GREEN : AMBER)
             if !hub.mine { Word(text: "TAKE IT HERE", on: false) { hub.claim() } }
+        }
+    }
+}
+
+/// v49: the fast path. Live's Control Surface "Mantra E16" takes every turn the moment it arrives (AbletonOSC waited for
+/// Live's 100 ms tick). Green = Live answers through it; amber = not chosen in Live yet, with the one step to do.
+struct E16FastLine: View {
+    let fast: [String: Any]
+    var body: some View {
+        let on = (fast["live_script"] as? Bool) == true
+        let med = fast["median_ms"] as? Double
+        VStack(alignment: .leading, spacing: 2) {
+            Text(on ? "FAST PATH ON" + (med != nil ? String(format: " · LIVE ANSWERS IN %.1f MS", med!) : "") : "FAST PATH OFF · TURNS GO THE SLOW WAY")
+                .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundColor(on ? GREEN : AMBER)
+            if !on {
+                Small(text: "Once, in Live: Settings > Link, Tempo & MIDI > a free Control Surface = Mantra E16, Input = Mantra E16 Live, Output = None. Live lists it after its next start.")
+            }
         }
     }
 }
