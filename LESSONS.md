@@ -161,3 +161,5 @@ AbletonOSC moved to UDP 11010 (listen) / 11011 (reply) on 23.11.2026; Suno Bridg
 - **A poll is old news**: it must not overwrite a value the hand set in the last half second.
 - **Live lists new Remote Scripts only at its start**: shipping one means one Live restart and one slot chosen by hand; say so, never edit Preferences.cfg while Live runs.
 - **An icon is centred only when ink and box have the same parity**: an odd ink in an even bar is half a pixel off whatever the code says; draw whole-point rectangles into an image exactly the item's size.
+- **An event tap on the main run loop makes the whole Mac wait for the app's main thread.** A filter tap goes on its own thread; in the callback only record and decide from cached state; anything slow happens after, on another queue.
+- **CGGetEventTapList's latency is not the callback's time**: single samples of seconds appear on every filter tap (stamps of posted events); measure the callback yourself before switching anything off.
