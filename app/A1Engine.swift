@@ -454,15 +454,15 @@ final class A1Engine: ObservableObject {
         let me = getpid()
         guard let info = list.first(where: { $0.tappingProcess == me && $0.enabled && $0.eventsOfInterest & (1 << CGEventType.leftMouseDown.rawValue) != 0 }) else { return }
         let avg = Double(info.avgUsecLatency) / 1000, mx = Double(info.maxUsecLatency) / 1000
-        tapLock.lock(); let n = cbN, own = n > 0 ? cbSum / Double(n) / 1000 : 0, ownMax = cbMax / 1000; cbN = 0; cbSum = 0; cbMax = 0; tapLock.unlock()
+        tapLock.lock(); let ev = cbN, own = ev > 0 ? cbSum / Double(ev) / 1000 : 0, ownMax = cbMax / 1000; cbN = 0; cbSum = 0; cbMax = 0; tapLock.unlock()
         tapChecks += 1
         lastTapLatency = (own, ownMax)
         if tapChecks % 12 == 0 || ownMax > 5 {
-            AppLog.write(String(format: "key tap: own callback %d events avg %.3f ms max %.2f ms; macOS's figures avg %.1f ms max %.1f ms", n, own, ownMax, avg, mx))
+            AppLog.write(String(format: "key tap: own callback %d events avg %.3f ms max %.2f ms; macOS's figures avg %.1f ms max %.1f ms", ev, own, ownMax, avg, mx))
         }
         // the switch-off follows the callback's OWN time: macOS's figure counts from each event's time stamp, and one event
         // posted with an old stamp reads as seconds (seen 15.12.2026: one event, 1745 ms, while the callback took microseconds)
-        if n >= 3 && own > 5 {
+        if ev >= 3 && own > 5 {
             let now = a1Time()
             tapTrips = tapTrips.filter { now - $0 < 600 } + [now]
             CGEvent.tapEnable(tap: t, enable: false)
