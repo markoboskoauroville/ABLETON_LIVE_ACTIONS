@@ -34,8 +34,13 @@ final class Umbrella: NSObject, ObservableObject, NSMenuDelegate {
         let shared = MidiShared.load()        // the MIDI modules' on / off is ONE state for both apps (MANTRA_MIDI_MODULES)
         for m in MODULES { on[m.id] = MidiShared.ids.contains(m.id) ? (shared[m.id] ?? true) : (saved[m.id] ?? m.defaultOn) }
         let menu = NSMenu(); menu.delegate = self; item.menu = menu
-        item.button?.title = "LIVE AST"; item.button?.toolTip = "Ableton Live Assistant: click for everything"
-        HoverCard.attach(to: item, autoPipe: true) { [weak self] in
+        // v49 (Marko, 15.12.2026): no text, the Ableton Live mark in copper, 100 % centred; no pipes, no band
+        let mark = LiveMark.image(height: NSStatusBar.system.thickness)
+        item.length = mark.size.width
+        item.button?.title = ""; item.button?.image = mark; item.button?.imagePosition = .imageOnly
+        item.button?.imageScaling = .scaleNone
+        item.button?.toolTip = "Ableton Live Assistant (Mantra): click for everything"
+        HoverCard.attach(to: item, autoPipe: false) { [weak self] in
             guard let self = self else { return HoverCard.Content(name: "Ableton Live Assistant (Mantra)", what: "", state: "") }
             return HoverCard.Content(name: "Ableton Live Assistant (Mantra)", what: "Macros, audio actions, Mackie and MIDI keys for Live", state: (self.on.values.contains(true) ? "ON" : "OFF"), stateColor: .systemGreen, lines: ["Modules on: " + (self.on.filter { $0.value }.keys.sorted().joined(separator: ", ")), "Modules off: " + (self.on.filter { !$0.value }.keys.sorted().joined(separator: ", "))])
         }
@@ -284,5 +289,40 @@ struct AbletonLiveActions: App {
     var body: some Scene {
         WindowGroup(APP_NAME) { SettingsView(u: UMBRELLA) }
             .windowResizability(.contentMinSize).defaultSize(width: 820, height: 820)
+    }
+}
+
+/// The menu-bar mark (v49, 15.12.2026): Ableton Live's sign, four vertical bars and four horizontal bars, drawn as
+/// rectangles on whole pixels in copper (#e8a07a, kits/audio-skins COPPER). Marko: "Always for my icons everything must be
+/// 100% centered, vertical and horizontal ... even one pixel off is not acceptable." The image is exactly the item's size
+/// (the bar's thickness high, the item's length wide), the ink 25 x 14 points in it with equal margins on both sides:
+/// the margins are whole points because the ink and the image have the same parity (an even bar takes 14, an odd 13),
+/// so 1x and 2x both land on whole pixels.
+enum LiveMark {
+    static let copper = NSColor(srgbRed: 0xE8 / 255.0, green: 0xA0 / 255.0, blue: 0x7A / 255.0, alpha: 1)
+
+    /// the bars in points, origin at the ink's lower left: (x, y, w, h)
+    static func bars(inkHeight h: Int) -> [(Int, Int, Int, Int)] {
+        // h = 14 (an even bar): bars 2, gaps 2; h = 13 (an odd bar): bars 1, gaps 3 (4 + 9), the only whole split
+        let (b, g) = h == 14 ? (2, 2) : (1, 3)
+        var r: [(Int, Int, Int, Int)] = []
+        for i in 0..<4 { r.append((i * 3, 0, 2, h)) }                     // the vertical bars: 2 wide, 1 apart (11 wide)
+        for i in 0..<4 { r.append((14, i * (b + g), 11, b)) }               // the horizontal bars: 11 wide, after a gap of 3
+        return r
+    }
+    static let inkWidth = 25
+
+    static func image(height: CGFloat) -> NSImage {
+        let H = max(16, Int(height.rounded()))
+        let inkH = H % 2 == 0 ? 14 : 13
+        let W = inkWidth + 2 * 4                                            // 4 points of air on each side: 33
+        let x0 = (W - inkWidth) / 2, y0 = (H - inkH) / 2
+        let img = NSImage(size: NSSize(width: W, height: H), flipped: false) { _ in
+            copper.setFill()
+            for (x, y, w, h) in bars(inkHeight: inkH) { NSRect(x: x0 + x, y: y0 + y, width: w, height: h).fill() }
+            return true
+        }
+        img.isTemplate = false
+        return img
     }
 }

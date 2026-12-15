@@ -2,6 +2,26 @@
 
 Every request from Marko, word for word, before any code. Each item has a Status line.
 
+## 15.12.2026: the E16 smooth (v49)
+
+> E16 control is still stuttering, it's not smooth. Always I have the same problem. It's slow when I start to do things. It's jumpy and unsmooth.
+
+> Yes, build it as version 49
+
+(Relayed by the main session, 15.12.2026.)
+
+**Status (15.12.2026):** v49: Live's Control Surface "Mantra E16" (helpers/Mantra_E16, installed by the engine into the User Library) takes every turn the moment it arrives from the engine's virtual MIDI source "Mantra E16 Live"; rings and screen drawn at once (50 Hz) from the predicted value; gentle immediate acceleration. Needs once: Live started again, the slot chosen (TAKEOVER v49).
+
+## 15.12.2026: the menu-bar mark (v49)
+
+> Now in the menu bar there is live assistant icon which is now without our new design. So the color needs to be copper and actually no text. We need to make Ableton Live symbol there. So I recognize by Ableton Live icon then this is Ableton Live Assistant.
+
+> Always for my icons everything must be 100% centered, vertical and horizontal ... even one pixel off is not acceptable.
+
+(Relayed by the main session, 15.12.2026.)
+
+**Status (15.12.2026):** v49: no text, the Live mark (four vertical, four horizontal bars) drawn as whole-pixel rectangles in copper #e8a07a, no pipes; hover card and menu unchanged. Margins measured on the captured item window (TAKEOVER v49).
+
 ## 14.12.2026: E16 modes, the first one MIXING
 
 > Now we are working on my application Ableton Live Assistant. It needs to work in different modes, and for now we just need different E16 controlling modes. So for example we are creating the first mode called Mixing. When I press Mixing on my E16 ... in Ableton Live, vertical [column] 1 is the first channel, the second vertical [column] the second channel, then the third and fourth. So basically I'm controlling my mixer with the vertical lines: the top one is the level, after that comes the pan, and the [bottom] two are left for some plugins, we don't know which ones. So please make an E16 special tab in Ableton Live where I can see the device itself and I can switch it in the modes. For mixing mode I'm doing the first pass in my Ableton, so I just need to adjust levels and pannings on these four channels. So please do that now.
