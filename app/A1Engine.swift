@@ -73,6 +73,13 @@ final class A1Engine: ObservableObject {
 
     // the filter
     var tap: CFMachPort?, tapSource: CFRunLoopSource?, tapRetry: Timer?
+    // v49 (15.12.2026): the tap lives on its own thread and run loop. On the main run loop every click and key of the whole
+    // Mac waited for the main thread: measured avg 1358 ms, max 283 s, the Mac "stopped responding to clicks".
+    var tapLoop: CFRunLoop?, tapWatch: Timer?, tapTrips: [Double] = [], tapOffUntil = 0.0
+    let tapLock = NSLock()                             // the filter's state (byCode, held, typing) between the tap thread and main
+    let axLock = NSLock()                              // Live's cached AX element and the focus cache
+    var frontPid: pid_t = 0, frontIsLive = false       // the front app, kept by a notification: the tap never asks NSWorkspace
+    var focusWarm: DispatchSourceTimer?
     var tapOK = false
     var lastClickAt = 0.0, playStartAt = 0.0, tapGapAt = 0.0   // his clicks in Live's arrangement, the play's start, a gap of the key tap (Transport.userMoved)
     var focusCache: (FocusReading, Double)?             // the last reading of where the keyboard focus is (KeyMode), and when
@@ -201,6 +208,7 @@ final class A1Engine: ObservableObject {
         if let d = try? JSONSerialization.data(withJSONObject: conf, options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: A1_CONF) }
     }
     func index() {
+        tapLock.lock(); defer { tapLock.unlock() }
         byCode = [:]
         shortcuts.rows = shortcutRows()
         shortcuts.overrides = shortcuts.overrides.filter { id, _ in shortcuts.rows.contains { $0.id == id } }
@@ -214,7 +222,9 @@ final class A1Engine: ObservableObject {
             if mm["act"] != nil || mm["menu"] != nil || A1KEY["\(mm["to"] ?? "")"] != nil { byCode[code, default: []].append(mm) }
         }
     }
-    func say(_ s: String) { status = s; statusAt = a1Time(); tick += 1; if s.hasPrefix("Space") || s.hasPrefix("stopped") || s == "playing" { AppLog.write("A1: " + s) } }
+    func say(_ s: String) {
+        if !Thread.isMainThread { DispatchQueue.main.async { self.say(s) }; return }      // the tap runs on its own thread (v49)
+        status = s; statusAt = a1Time(); tick += 1; if s.hasPrefix("Space") || s.hasPrefix("stopped") || s == "playing" { AppLog.write("A1: " + s) } }
 
     // MARK: on and off
 
@@ -223,8 +233,15 @@ final class A1Engine: ObservableObject {
         on = true
         load()
         typing = false
+        frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        frontIsLive = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == BUNDLE
         startTap()
-        tapRetry = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in if self?.tap == nil { self?.startTap() } }
+        tapRetry = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self = self, self.tap == nil, a1Time() >= self.tapOffUntil else { return }
+            self.startTap()
+        }
+        tapWatch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.watchTap() }
+        startFocusWarm()
         watchLauncher()
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(self, selector: #selector(launched(_:)), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
@@ -241,9 +258,9 @@ final class A1Engine: ObservableObject {
         hunt?.invalidate(); hunt = nil
         samplerStop()
         tapRetry?.invalidate(); tapRetry = nil
-        if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
-        if let s = tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
-        tap = nil; tapSource = nil; tapOK = false
+        tapWatch?.invalidate(); tapWatch = nil
+        focusWarm?.cancel(); focusWarm = nil
+        stopTap()
         timeBlob.hide(); midiHide()
         say("off: every key is Live's own again")
     }
@@ -256,11 +273,16 @@ final class A1Engine: ObservableObject {
         if flag("openLast") { huntStart() }
     }
     @objc func terminated(_ n: Notification) { if isLive(n) { samplerStop() } }
-    @objc func switched(_ n: Notification) { typing = false }            // a switch of app ends any typing
+    @objc func switched(_ n: Notification) {
+        typing = false
+        let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        frontPid = a?.processIdentifier ?? 0; frontIsLive = a?.bundleIdentifier == BUNDLE
+    }            // a switch of app ends any typing
 
     // MARK: Live through accessibility
 
     func live() -> AXUIElement? {
+        axLock.lock(); defer { axLock.unlock() }
         guard let app = liveApp() else { liveAX = nil; return nil }
         if liveAX == nil || liveAXPid != app.processIdentifier { liveAX = axBounded(AXUIElementCreateApplication(app.processIdentifier)); liveAXPid = app.processIdentifier }
         return liveAX
@@ -385,12 +407,78 @@ final class A1Engine: ObservableObject {
         if CommandLine.arguments.contains("--a1-no-tap") { status = "the key filter is off for this run (--a1-no-tap)"; return }
         var mask: CGEventMask = 0
         for t in [CGEventType.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown] { mask |= 1 << t.rawValue }
-        let cb: CGEventTapCallBack = { _, type, ev, _ in A1Engine.shared.filter(type, ev) }
+        let cb: CGEventTapCallBack = { _, type, ev, _ in
+            let e = A1Engine.shared!
+            e.tapLock.lock(); defer { e.tapLock.unlock() }
+            return e.filter(type, ev)
+        }
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: cb, userInfo: nil) else { tapOK = false; return }
         let s = CFMachPortCreateRunLoopSource(nil, t, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), s, .commonModes); CGEvent.tapEnable(tap: t, enable: true)
-        tap = t; tapSource = s; tapOK = true; tick += 1
-        AppLog.write("key tap installed")
+        // its OWN thread and run loop (v49): a busy or blocked main thread never holds up a click or a key of the Mac
+        let ready = DispatchSemaphore(value: 0)
+        var loop: CFRunLoop?
+        let th = Thread {
+            loop = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(loop, s, .commonModes)
+            CGEvent.tapEnable(tap: t, enable: true)
+            ready.signal()
+            CFRunLoopRun()
+        }
+        th.name = "A1 key tap"; th.qualityOfService = .userInteractive; th.start()
+        ready.wait()
+        tap = t; tapSource = s; tapLoop = loop; tapOK = true; tick += 1
+        AppLog.write("key tap installed (own thread)")
+    }
+    func stopTap() {
+        if let t = tap { CGEvent.tapEnable(tap: t, enable: false); CFMachPortInvalidate(t) }
+        if let l = tapLoop { if let s = tapSource { CFRunLoopRemoveSource(l, s, .commonModes) }; CFRunLoopStop(l) }
+        tap = nil; tapSource = nil; tapLoop = nil; tapOK = false
+    }
+    /// THE SELF-WATCH (v49): macOS keeps the latency of every tap (CGGetEventTapList). Every 5 s the app reads its own; a
+    /// minute's line in the log; an average over 5 ms switches the filter off for 30 s (a fresh tap after), three times in
+    /// ten minutes = off until the app starts again. Every key and click of the Mac passes through this tap: it must be fast.
+    func watchTap() {
+        guard let t = tap else { return }
+        var n: UInt32 = 0
+        CGGetEventTapList(0, nil, &n)
+        guard n > 0 else { return }
+        var list = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(n))
+        CGGetEventTapList(n, &list, &n)
+        let me = getpid()
+        guard let info = list.first(where: { $0.tappingProcess == me && $0.enabled && $0.eventsOfInterest & (1 << CGEventType.leftMouseDown.rawValue) != 0 }) else { return }
+        let avg = Double(info.avgUsecLatency) / 1000, mx = Double(info.maxUsecLatency) / 1000
+        tapChecks += 1
+        lastTapLatency = (avg, mx)
+        if tapChecks % 12 == 0 { AppLog.write(String(format: "key tap latency: avg %.3f ms, max %.1f ms", avg, mx)) }
+        if avg > 5 {
+            let now = a1Time()
+            tapTrips = tapTrips.filter { now - $0 < 600 } + [now]
+            CGEvent.tapEnable(tap: t, enable: false)
+            stopTap()
+            if tapTrips.count >= 3 {
+                tapOffUntil = .infinity
+                AppLog.write(String(format: "key tap SLOW (avg %.1f ms, max %.1f ms) the third time in 10 min: the filter stays OFF until the app starts again", avg, mx))
+                say("the key filter is off: it was slowing the Mac (see the log)")
+            } else {
+                tapOffUntil = now + 30
+                AppLog.write(String(format: "key tap SLOW (avg %.1f ms, max %.1f ms): the filter is off for 30 s, then a fresh tap", avg, mx))
+                say("the key filter is off for 30 s: it was slowing the Mac")
+            }
+        }
+    }
+    var tapChecks = 0
+    var lastTapLatency: (Double, Double) = (0, 0)
+    /// the focus reading kept warm off the tap (every 0.1 s while Live is in front), so a command key finds it ready
+    func startFocusWarm() {
+        let q = DispatchQueue(label: "A1 focus", qos: .userInitiated)
+        let tm = DispatchSource.makeTimerSource(queue: q)
+        tm.schedule(deadline: .now() + 0.5, repeating: 0.1, leeway: .milliseconds(20))
+        tm.setEventHandler { [weak self] in
+            guard let self = self, self.frontIsLive else { return }
+            let r = self.readFocus(), now = a1Time()
+            self.axLock.lock(); self.focusCache = r.map { ($0, now) }; self.axLock.unlock()
+        }
+        tm.resume(); focusWarm = tm
     }
     func note(_ key: String, _ focus: String, _ did: String) { seen = A1Seen(key: key, focus: focus, did: did, at: a1Time()) }
     func same(_ f: CGEventFlags, _ mods: [String]) -> Bool {
@@ -430,8 +518,12 @@ final class A1Engine: ObservableObject {
 
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { tapGapAt = a1Time(); AppLog.write("key tap disabled by macOS (\(type == .tapDisabledByTimeout ? "timeout" : "user input"))"); if let t = tap { CGEvent.tapEnable(tap: t, enable: true); AppLog.write("key tap re-enabled") }; return pass }
         if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
-            typing = false; focusCache = nil; launcherBox = false      // a click in Live ends the Launcher's box too
-            if type == .leftMouseDown { noteClick(e) }
+            typing = false; launcherBox = false      // a click in Live ends the Launcher's box too
+            axLock.lock(); focusCache = nil; axLock.unlock()
+            if type == .leftMouseDown {             // v49: only recorded here; every look at it happens on the main queue
+                let at = a1Time(), p = e.location, target = pid_t(e.getIntegerValueField(.eventTargetUnixProcessID))
+                DispatchQueue.main.async { self.noteClick(at: at, p: p, target: target) }
+            }
             return pass
         }
 
@@ -446,13 +538,13 @@ final class A1Engine: ObservableObject {
         let down = type == .keyDown
         if !down && held.remove(code) != nil { return nil }              // the keyUp goes the way its keyDown went (v37: for Space too)
         let ends = [A1KEY["return"]!, A1KEY["padenter"]!, A1KEY["escape"]!, A1KEY["tab"]!].contains(code)
-        if down && (f.contains(.maskCommand) || f.contains(.maskControl)) { focusCache = nil }   // a launcher or a search may open on this key: read the focus afresh
+        if down && (f.contains(.maskCommand) || f.contains(.maskControl)) { axLock.lock(); focusCache = nil; axLock.unlock() }   // a launcher or a search may open on this key: read the focus afresh
         let isRKey = code == A1KEY["r"]!
         if maps == nil && !isSpace && !ends && !isRKey { return pass }
         guard down else { return pass }
-        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == BUNDLE else { return pass }
+        guard frontIsLive, frontPid != 0 else { return pass }   // the front app from the notification, never NSWorkspace in the tap
         let target = e.getIntegerValueField(.eventTargetUnixProcessID)
-        if target > 0 && pid_t(target) != front.processIdentifier { return pass }
+        if target > 0 && pid_t(target) != frontPid { return pass }
 
         // WHICH BRANCH (v37, KeyRoute.swift, tested): a map wins only when code AND modifiers match; otherwise the key falls through
         // to its built-in handling. Until v36 any map on the code (his ⌥Space) returned the key to Live and Space was never decided.
@@ -533,8 +625,7 @@ final class A1Engine: ObservableObject {
         held.insert(code)
         countSpace += 1
         note("Space", role ?? "nothing", "Space: deciding from Live's own state")
-        let (pair, whence) = braceOf()
-        DispatchQueue.main.async { self.spaceDecide(pair, whence) }
+        DispatchQueue.main.async { let (pair, whence) = self.braceOf(); self.spaceDecide(pair, whence) }   // v49: the set's memory is read on main
         return nil                                  // the plain space itself never reaches Live
     }
 
@@ -587,7 +678,8 @@ final class A1Engine: ObservableObject {
     }
     func currentFocus() -> FocusReading? {
         let now = a1Time()
-        if let c = focusCache, now - c.1 < 0.08 { return c.0 }
+        axLock.lock(); let cached = focusCache; axLock.unlock()
+        if let c = cached, now - c.1 < 0.15 { return c.0 }
         let t0 = DispatchTime.now().uptimeNanoseconds
         let r = readFocus()
         focusCosts.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)
@@ -595,7 +687,7 @@ final class A1Engine: ObservableObject {
             let s = focusCosts.sorted()
             AppLog.write(String(format: "focus read, 100 command keys: median %.1f ms, worst %.1f ms", s[50], s[99])); focusCosts = []
         }
-        if let r = r { focusCache = (r, now) } else { focusCache = nil }
+        axLock.lock(); if let r = r { focusCache = (r, now) } else { focusCache = nil }; axLock.unlock()
         return r
     }
     /// the word shown in the A1 tab, refreshed once a second while Live is in front
@@ -609,12 +701,10 @@ final class A1Engine: ObservableObject {
     // HIS CLICK (v23, 22.11.2026): while Live plays he clicks on the waveform and the insert point moves; Live gives no reading
     // of the insert point while it plays (current_song_time is the playhead), so the mouse-down is the signal. The time is
     // taken at once (the tap must not wait), the test of what was under the pointer follows on the main queue.
-    func noteClick(_ e: CGEvent) {
-        let at = a1Time(), p = e.location
+    func noteClick(at: Double, p: CGPoint, target: pid_t) {           // on the main queue (v49): the tap only recorded it
         guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == BUNDLE else { return }
-        let target = e.getIntegerValueField(.eventTargetUnixProcessID)
-        if target > 0 && pid_t(target) != front.processIdentifier { return }
-        DispatchQueue.main.async {
+        if target > 0 && target != front.processIdentifier { return }
+        do {
             guard let a = self.live() else { return }
             var el: AXUIElement?
             _ = AXUIElementCopyElementAtPosition(a, Float(p.x), Float(p.y), &el)

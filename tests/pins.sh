@@ -4,6 +4,12 @@
 cd "$(dirname "$0")/.." || exit 1
 fail=0
 need() { grep -q -F -- "$2" "$1" || { echo "FAIL $1 lacks: $2"; fail=1; }; }
+never() { ! grep -q -F -- "$2" "$1" || { echo "FAIL $1 has: $2"; fail=1; }; }
+# v49 (15.12.2026): the key tap on its own thread, never on the main run loop (avg 1358 ms, max 283 s: the Mac stopped taking clicks), and its self-watch
+need app/A1Engine.swift 'th.name = "A1 key tap"'
+never app/A1Engine.swift 'CFRunLoopAddSource(CFRunLoopGetMain(), s'
+need app/A1Engine.swift 'func watchTap()'
+never app/A1Engine.swift 'NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == BUNDLE else { return pass }'
 need build.sh 'NAME="Ableton Live Assistant (Mantra)"'
 need build.sh '<key>CFBundleIdentifier</key><string>community.auroville.abletonliveactions</string>'
 need build.sh '<key>CFBundleExecutable</key><string>AbletonLiveActions</string>'
