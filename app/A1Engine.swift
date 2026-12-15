@@ -409,8 +409,13 @@ final class A1Engine: ObservableObject {
         for t in [CGEventType.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown] { mask |= 1 << t.rawValue }
         let cb: CGEventTapCallBack = { _, type, ev, _ in
             let e = A1Engine.shared!
-            e.tapLock.lock(); defer { e.tapLock.unlock() }
-            return e.filter(type, ev)
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            e.tapLock.lock()
+            let r = e.filter(type, ev)
+            let us = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1000
+            e.cbN += 1; e.cbSum += us; e.cbMax = max(e.cbMax, us)
+            e.tapLock.unlock()
+            return r
         }
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: cb, userInfo: nil) else { tapOK = false; return }
         let s = CFMachPortCreateRunLoopSource(nil, t, 0)
@@ -430,9 +435,11 @@ final class A1Engine: ObservableObject {
         AppLog.write("key tap installed (own thread)")
     }
     func stopTap() {
+        tapStopping = true
         if let t = tap { CGEvent.tapEnable(tap: t, enable: false); CFMachPortInvalidate(t) }
         if let l = tapLoop { if let s = tapSource { CFRunLoopRemoveSource(l, s, .commonModes) }; CFRunLoopStop(l) }
         tap = nil; tapSource = nil; tapLoop = nil; tapOK = false
+        tapStopping = false
     }
     /// THE SELF-WATCH (v49): macOS keeps the latency of every tap (CGGetEventTapList). Every 5 s the app reads its own; a
     /// minute's line in the log; an average over 5 ms switches the filter off for 30 s (a fresh tap after), three times in
@@ -447,26 +454,32 @@ final class A1Engine: ObservableObject {
         let me = getpid()
         guard let info = list.first(where: { $0.tappingProcess == me && $0.enabled && $0.eventsOfInterest & (1 << CGEventType.leftMouseDown.rawValue) != 0 }) else { return }
         let avg = Double(info.avgUsecLatency) / 1000, mx = Double(info.maxUsecLatency) / 1000
+        tapLock.lock(); let n = cbN, own = n > 0 ? cbSum / Double(n) / 1000 : 0, ownMax = cbMax / 1000; cbN = 0; cbSum = 0; cbMax = 0; tapLock.unlock()
         tapChecks += 1
-        lastTapLatency = (avg, mx)
-        if tapChecks % 12 == 0 { AppLog.write(String(format: "key tap latency: avg %.3f ms, max %.1f ms", avg, mx)) }
-        if avg > 5 {
+        lastTapLatency = (own, ownMax)
+        if tapChecks % 12 == 0 || ownMax > 5 {
+            AppLog.write(String(format: "key tap: own callback %d events avg %.3f ms max %.2f ms; macOS's figures avg %.1f ms max %.1f ms", n, own, ownMax, avg, mx))
+        }
+        // the switch-off follows the callback's OWN time: macOS's figure counts from each event's time stamp, and one event
+        // posted with an old stamp reads as seconds (seen 15.12.2026: one event, 1745 ms, while the callback took microseconds)
+        if n >= 3 && own > 5 {
             let now = a1Time()
             tapTrips = tapTrips.filter { now - $0 < 600 } + [now]
             CGEvent.tapEnable(tap: t, enable: false)
             stopTap()
             if tapTrips.count >= 3 {
                 tapOffUntil = .infinity
-                AppLog.write(String(format: "key tap SLOW (avg %.1f ms, max %.1f ms) the third time in 10 min: the filter stays OFF until the app starts again", avg, mx))
+                AppLog.write(String(format: "key tap SLOW (own avg %.1f ms, max %.1f ms) the third time in 10 min: the filter stays OFF until the app starts again", own, ownMax))
                 say("the key filter is off: it was slowing the Mac (see the log)")
             } else {
                 tapOffUntil = now + 30
-                AppLog.write(String(format: "key tap SLOW (avg %.1f ms, max %.1f ms): the filter is off for 30 s, then a fresh tap", avg, mx))
+                AppLog.write(String(format: "key tap SLOW (own avg %.1f ms, max %.1f ms): the filter is off for 30 s, then a fresh tap", own, ownMax))
                 say("the key filter is off for 30 s: it was slowing the Mac")
             }
         }
     }
-    var tapChecks = 0
+    var tapChecks = 0, tapStopping = false
+    var cbN = 0, cbSum = 0.0, cbMax = 0.0              // the callback's own time (µs) since the last check, under tapLock
     var lastTapLatency: (Double, Double) = (0, 0)
     /// the focus reading kept warm off the tap (every 0.1 s while Live is in front), so a command key finds it ready
     func startFocusWarm() {
@@ -516,7 +529,7 @@ final class A1Engine: ObservableObject {
     func filter(_ type: CGEventType, _ e: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(e)
 
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { tapGapAt = a1Time(); AppLog.write("key tap disabled by macOS (\(type == .tapDisabledByTimeout ? "timeout" : "user input"))"); if let t = tap { CGEvent.tapEnable(tap: t, enable: true); AppLog.write("key tap re-enabled") }; return pass }
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { if tapStopping { return pass }; tapGapAt = a1Time(); AppLog.write("key tap disabled by macOS (\(type == .tapDisabledByTimeout ? "timeout" : "user input"))"); if let t = tap { CGEvent.tapEnable(tap: t, enable: true); AppLog.write("key tap re-enabled") }; return pass }
         if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
             typing = false; launcherBox = false      // a click in Live ends the Launcher's box too
             axLock.lock(); focusCache = nil; axLock.unlock()
