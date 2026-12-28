@@ -34,7 +34,7 @@ final class Umbrella: NSObject, ObservableObject, NSMenuDelegate {
         let shared = MidiShared.load()        // the MIDI modules' on / off is ONE state for both apps (MANTRA_MIDI_MODULES)
         for m in MODULES { on[m.id] = MidiShared.ids.contains(m.id) ? (shared[m.id] ?? true) : (saved[m.id] ?? m.defaultOn) }
         let menu = NSMenu(); menu.delegate = self; item.menu = menu
-        // v49 (Marko, 15.12.2026): no text, the Ableton Live mark in copper, 100 % centred; no pipes, no band
+        // v49 (Marko, 15.12.2026): no text, the Ableton Live mark (kit orange since v50), 100 % centred; no pipes, no band
         let mark = LiveMark.image(height: NSStatusBar.system.thickness)
         item.length = mark.size.width
         item.button?.title = ""; item.button?.image = mark; item.button?.imagePosition = .imageOnly
@@ -273,6 +273,7 @@ func runStudioShot(_ out: String, width: CGFloat, tab: String? = nil) {
 @main enum Launcher {
     static func main() {
         let a = CommandLine.arguments
+        if a.contains("--print-bar-colour") { print(LiveMark.drawnColour()); exit(0) }   // tests/bar_colour_test.py
         if let i = a.firstIndex(of: "--studio-shot"), i + 1 < a.count {
             let w = a.firstIndex(of: "--width").flatMap { $0 + 1 < a.count ? Double(a[$0 + 1]) : nil } ?? 820
             let tab = a.firstIndex(of: "--tab").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
@@ -293,13 +294,13 @@ struct AbletonLiveActions: App {
 }
 
 /// The menu-bar mark (v49, 15.12.2026): Ableton Live's sign, four vertical bars and four horizontal bars, drawn as
-/// rectangles on whole pixels in copper (#e8a07a, kits/audio-skins COPPER). Marko: "Always for my icons everything must be
+/// rectangles on whole pixels in the kit orange #e9853b (v50, Marko, 26.12.2026: the colour of his menu-bar apps). Marko: "Always for my icons everything must be
 /// 100% centered, vertical and horizontal ... even one pixel off is not acceptable." The image is exactly the item's size
 /// (the bar's thickness high, the item's length wide), the ink 25 x 14 points in it with equal margins on both sides:
 /// the margins are whole points because the ink and the image have the same parity (an even bar takes 14, an odd 13),
 /// so 1x and 2x both land on whole pixels.
 enum LiveMark {
-    static let copper = NSColor(srgbRed: 0xE8 / 255.0, green: 0xA0 / 255.0, blue: 0x7A / 255.0, alpha: 1)
+    static let orange = NSColor(srgbRed: 0xE9 / 255.0, green: 0x85 / 255.0, blue: 0x3B / 255.0, alpha: 1)
 
     /// the bars in points, origin at the ink's lower left: (x, y, w, h)
     static func bars(inkHeight h: Int) -> [(Int, Int, Int, Int)] {
@@ -318,11 +319,25 @@ enum LiveMark {
         let W = inkWidth + 2 * 4                                            // 4 points of air on each side: 33
         let x0 = (W - inkWidth) / 2, y0 = (H - inkH) / 2
         let img = NSImage(size: NSSize(width: W, height: H), flipped: false) { _ in
-            copper.setFill()
+            orange.setFill()
             for (x, y, w, h) in bars(inkHeight: inkH) { NSRect(x: x0 + x, y: y0 + y, width: w, height: h).fill() }
             return true
         }
         img.isTemplate = false
         return img
+    }
+
+    /// the colour the mark really has: draws it into a bitmap and reads the middle of the first vertical bar
+    static func drawnColour() -> String {
+        let img = image(height: 22)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(img.size.width), pixelsHigh: Int(img.size.height),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB),
+              let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return "no bitmap" }
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = ctx
+        img.draw(in: NSRect(origin: .zero, size: img.size))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let c = rep.colorAt(x: 4 + 1, y: 11), c.alphaComponent > 0.99 else { return "nothing drawn" }
+        return String(format: "#%02x%02x%02x", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
     }
 }
