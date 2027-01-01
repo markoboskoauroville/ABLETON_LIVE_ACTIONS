@@ -3,7 +3,7 @@ in the mixer, in this case multi-track streaming, and anything else we need in t
 
 MixPad (Qt/QML) draws its own buttons: no accessibility tree (MANTRA_MANIFEST cq-mixer-virtual-soundcheck.md). So the
 eye photographs MixPad's window (screencapture -l, the window only) and reads every word on it with macOS Vision; the
-hand clicks a word's centre (a Quartz click, the pointer put back where it was). Every macro that touches the mixer
+hand clicks a word's centre (a click by Macro Recorder under the input guard, the pointer put back where it was; no guard = exit 3). Every macro that touches the mixer
 goes through here.
 
     python3 mixpad.py open            MixPad running, its window id and frame
@@ -19,6 +19,19 @@ from Foundation import NSURL
 
 APP = "CQ MixPad 1.2.2"
 OWNER = "CQ MixPad"
+
+
+def _hand():
+    """every click and key goes through MACRO_SKILLS/tools/hand.py: no input guard = exit 3, nothing posted (1.1.2027)"""
+    d = os.path.expanduser("~/Developer/MACRO_SKILLS/tools")
+    if d not in sys.path:
+        sys.path.append(d)
+    try:
+        import hand
+    except ImportError:
+        print("BLOCKED, nothing clicked or typed: MACRO_SKILLS/tools/hand.py is missing", file=sys.stderr)
+        raise SystemExit(3)
+    return hand
 
 
 def window():
@@ -59,6 +72,11 @@ def rectangle(action):
 def place():
     """MixPad on the MacBook Pro screen, maximized by Rectangle, so the eye can see it. Native full screen is left
     first (Rectangle cannot snap a full-screen space; a space that is not showing photographs empty)."""
+    with _hand().held("CQ MixPad: its window"):
+        return _place()
+
+
+def _place():
     front()
     subprocess.run(["/usr/bin/osascript", "-e", f'''tell application "System Events" to tell process "{APP}"
   if (count of windows) > 0 then
@@ -80,7 +98,8 @@ def running():
 
 def open_app(wait=20):
     if not running() or not window():
-        subprocess.run(["/usr/bin/open", "/Applications/" + APP + ".app"])
+        with _hand().held("CQ MixPad: open"):
+            subprocess.run(["/usr/bin/open", "/Applications/" + APP + ".app"])
     end = time.time() + wait
     while time.time() < end:
         w = window()
@@ -92,8 +111,9 @@ def open_app(wait=20):
 
 
 def front():
-    subprocess.run(["/usr/bin/osascript", "-e", f'tell application "/Applications/{APP}.app" to activate'], capture_output=True)
-    time.sleep(0.6)
+    with _hand().held("CQ MixPad: to the front"):
+        subprocess.run(["/usr/bin/osascript", "-e", f'tell application "/Applications/{APP}.app" to activate'], capture_output=True)
+        time.sleep(0.6)
 
 
 def shot(path=None):
@@ -172,12 +192,7 @@ def find(text, seen=None):
 
 def click_at(x, y):
     back = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
-    for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
-        e = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), Quartz.kCGMouseButtonLeft)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
-        time.sleep(0.06)
-    time.sleep(0.1)
-    Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, back, 0))
+    _hand().macro("Click %d, %d\nSleep 100\nMouseMove %d, %d" % (round(x), round(y), round(back[0]), round(back[1])), "CQ MixPad: a click")
 
 
 def click(text, seen=None):
@@ -200,22 +215,24 @@ def keys(code, flags=0):
     """one key to MixPad's own process, never to the app in front (MANTRA_MANIFEST no-keystrokes: System Events
     keystrokes once landed in iTerm2)"""
     p = pid()
-    for down in (True, False):
-        e = Quartz.CGEventCreateKeyboardEvent(None, code, down)
-        Quartz.CGEventSetFlags(e, flags)
-        Quartz.CGEventPostToPid(p, e)
-        time.sleep(0.04)
+    with _hand().held("CQ MixPad: a key"):       # posted to a process: the lock lets it through
+        for down in (True, False):
+            e = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+            Quartz.CGEventSetFlags(e, flags)
+            Quartz.CGEventPostToPid(p, e)
+            time.sleep(0.04)
 
 
 def type_text(text):
     p = pid()
-    for ch in text:
-        for down in (True, False):
-            e = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
-            Quartz.CGEventKeyboardSetUnicodeString(e, len(ch), ch)
-            Quartz.CGEventSetFlags(e, 0)
-            Quartz.CGEventPostToPid(p, e)
-            time.sleep(0.03)
+    with _hand().held("CQ MixPad: a name"):
+        for ch in text:
+            for down in (True, False):
+                e = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
+                Quartz.CGEventKeyboardSetUnicodeString(e, len(ch), ch)
+                Quartz.CGEventSetFlags(e, 0)
+                Quartz.CGEventPostToPid(p, e)
+                time.sleep(0.03)
 
 
 # MARK: the steps a macro takes (each returns words for the macro's log; found 27.10.2026 on MixPad 1.2.2, CQ-12T)
