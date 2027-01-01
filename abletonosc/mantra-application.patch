@@ -8,7 +8,7 @@ index 6c058f6..9b665e2 100644
  from typing import Tuple
  from .handler import AbletonOSCHandler
  
-@@ -18,3 +19,825 @@ class ApplicationHandler(AbletonOSCHandler):
+@@ -18,3 +19,871 @@ class ApplicationHandler(AbletonOSCHandler):
              return application.average_process_usage,
          self.osc_server.add_handler("/live/application/get/average_process_usage", get_average_process_usage)
          self.osc_server.send("/live/application/get/average_process_usage")
@@ -47,7 +47,7 @@ index 6c058f6..9b665e2 100644
 +        def find_exact(item, name, depth=0):
 +            if item.is_loadable and os.path.splitext(item.name)[0].lower() == name.lower():
 +                return item
-+            if depth < 5:
++            if depth < 6:
 +                for child in item.children:
 +                    hit = find_exact(child, name, depth + 1)
 +                    if hit is not None:
@@ -59,7 +59,7 @@ index 6c058f6..9b665e2 100644
 +            application = Live.Application.get_application()
 +            song = application.get_document()
 +            browser = application.browser
-+            for root in (browser.audio_effects, browser.max_for_live):
++            for root in (browser.audio_effects, browser.max_for_live, browser.user_library):
 +                hit = find_exact(root, name)
 +                if hit is not None:
 +                    song.view.selected_track = song.tracks[track_index]
@@ -67,6 +67,42 @@ index 6c058f6..9b665e2 100644
 +                    return (hit.name,)
 +            return ("not found",)
 +        self.osc_server.add_handler("/live/application/browser/load_effect", load_effect)
++
++        # the sidechain of a Max for Live device (Mantra, 16.12.2026): /live/application/max_input <track> <device> [type name] [channel name]
++        # answers the choices and what is chosen now
++        def max_input(params) -> Tuple:
++            song = Live.Application.get_application().get_document()
++            ins = song.tracks[int(params[0])].devices[int(params[1])].audio_inputs
++            io = ins[len(ins) - 1]   # the LAST one is the sidechain; the first is the device's own input (writing it made feedback, 16.12.2026)
++            if len(params) > 2:
++                for t in io.available_routing_types:
++                    if str(params[2]).lower() in t.display_name.lower():
++                        io.routing_type = t
++                        break
++            if len(params) > 3:
++                for c in io.available_routing_channels:
++                    if str(params[3]).lower() in c.display_name.lower():
++                        io.routing_channel = c
++                        break
++            return (int(params[0]), "now", io.routing_type.display_name, io.routing_channel.display_name, "types") + tuple(
++                t.display_name for t in io.available_routing_types) + ("channels",) + tuple(c.display_name for c in io.available_routing_channels)
++        self.osc_server.add_handler("/live/application/get/max_input", max_input)
++
++        # every arrangement clip's gain on a track, as Live shows it (Mantra, 16.12.2026)
++        def clip_gains(params) -> Tuple:
++            song = Live.Application.get_application().get_document()
++            return (int(params[0]),) + tuple(c.gain_display_string for c in song.tracks[int(params[0])].arrangement_clips)
++        self.osc_server.add_handler("/live/application/get/clip_gains", clip_gains)
++
++        # how many audio inputs a Max device offers, with their names and channels (Mantra, 16.12.2026)
++        def max_inputs(params) -> Tuple:
++            song = Live.Application.get_application().get_document()
++            d = song.tracks[int(params[0])].devices[int(params[1])]
++            out = [int(params[0]), len(d.audio_inputs), len(d.audio_outputs)]
++            for io in list(d.audio_inputs) + list(d.audio_outputs):
++                out += [io.routing_type.display_name, io.routing_channel.display_name]
++            return tuple(out)
++        self.osc_server.add_handler("/live/application/get/max_inputs", max_inputs)
 +
 +        #--------------------------------------------------------------------------------
 +        # Arrangement View, always (Mantra, 22.10.2026)
@@ -117,6 +153,10 @@ index 6c058f6..9b665e2 100644
 +                if item.is_loadable and item.name.lower() == name.lower():
 +                    application.browser.load_item(item)
 +                    return (item.name,)
++            hit = find_exact(application.browser.sounds, name) or find_exact(application.browser.instruments, name)          # a preset of Live: "Indian Flute" (Mantra, 1.1.2027)
++            if hit is not None:
++                application.browser.load_item(hit)
++                return (hit.name,)
 +            return ("not found",)
 +        self.osc_server.add_handler("/live/application/browser/load_instrument", load_instrument)
 +
@@ -496,6 +536,12 @@ index 6c058f6..9b665e2 100644
 +            if song.record_mode: song.record_mode = False
 +            return pb_answer()
 +        self.osc_server.add_handler("/live/mantra/stop", pb_stop)
++        #   /live/mantra/click_level [0..1]   the level of Live's metronome (the cue knob of the main track), for the mixer of Karaoke Player (1.1.2027)
++        def click_level(params) -> Tuple:
++            p = Live.Application.get_application().get_document().master_track.mixer_device.cue_volume
++            if params: p.value = max(p.min, min(p.max, float(params[0])))
++            return (float(p.value),)
++        self.osc_server.add_handler("/live/mantra/click_level", click_level)
 +        self.osc_server.add_handler("/live/mantra/paused", lambda _: pb_answer())
 +
 +        #--------------------------------------------------------------------------------
