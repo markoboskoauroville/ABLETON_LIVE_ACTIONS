@@ -420,7 +420,7 @@ index 6c058f6..9b665e2 100644
 +                watch["checked"] += 1
 +                if watch["checked"] % 10 == 0:
 +                    watch["mode"] = read_mode()               # once a second: the switch may have been turned elsewhere
-+                if playing and getattr(manager, "_mantra_paused", False):
++                if playing and not watch["was"] and getattr(manager, "_mantra_paused", False):
 +                    manager._mantra_paused = False            # it plays again (Space, a button, the phone): no pause
 +                if watch["was"] and not playing and getattr(manager, "_mantra_paused", False):
 +                    pass                                      # a PAUSE: the playhead stays exactly where it stopped
